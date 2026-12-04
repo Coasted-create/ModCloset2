@@ -22,6 +22,19 @@ public sealed class UserShelf
 /// from there).
 /// </summary>
 [Serializable]
+/// <summary> A changed copy of a piece the fit check saved as a mod of its own. </summary>
+public sealed class FitSaved
+{
+    /// <summary> The new mod's folder and name. </summary>
+    public string Folder { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary> What was done ("Fix", "Port", "Blender", "Fill", "Look") and, for a port, from which body. </summary>
+    public string Kind { get; set; } = string.Empty;
+    public string From { get; set; } = string.Empty;
+    public DateTime MadeUtc { get; set; }
+}
+
 public sealed class OwnCopy
 {
     /// <summary> The folder of the mod it was copied out of, and that mod's name when it was made. </summary>
@@ -127,6 +140,12 @@ public sealed class ClosetData
 
     /// <summary> Mods the closet made of one thing of another mod: new mod's folder → where it came from. </summary>
     public Dictionary<string, OwnCopy> Copies { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary> How strict the fit check is, per body the player wears (its mod's name; "" for the game's): -1, 0 or 1. </summary>
+    public Dictionary<string, int> FitStrictness { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary> Fixed, ported or edited copies saved of a piece (its part key → the copies, oldest first). </summary>
+    public Dictionary<string, List<FitSaved>> FitHistory { get; set; } = new();
 
     /// <summary> Moves what is remembered about a mod when Penumbra renames its directory. </summary>
     public bool RenameMod(string oldDirectory, string newDirectory)

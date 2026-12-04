@@ -101,6 +101,40 @@ public sealed class ModDefinition
     /// <summary> True when meta.json was there and readable. </summary>
     public bool HasMeta { get; private set; }
 
+    /// <summary>
+    /// The same mod with other settings as its defaults (group name → the names of the options that are on), so that
+    /// everything that reads "the options that are on" sees these. Groups not named, and names that match nothing, keep
+    /// the mod's own defaults. The options themselves are shared with this definition, not copied.
+    /// </summary>
+    public ModDefinition WithSettings(IReadOnlyDictionary<string, List<string>> settings)
+    {
+        var copy = new ModDefinition { Name = Name, Author = Author, HasMeta = HasMeta };
+        copy.Tags.AddRange(Tags);
+        copy.Default.Files.AddRange(Default.Files);
+        copy.Default.Swaps.AddRange(Default.Swaps);
+        copy.Default.Metas.AddRange(Default.Metas);
+        copy.Problems.AddRange(Problems);
+        foreach (var g in Groups)
+        {
+            var value = g.DefaultSettings;
+            if (settings.TryGetValue(g.Name, out var on))
+            {
+                var picked = g.Options.Select((o, i) => (o.Name, i)).Where(x => on.Contains(x.Name)).Select(x => x.i).ToList();
+                if (g.Type is "Single" or "")
+                    value = picked.Count > 0 ? picked[0] : g.DefaultSettings;
+                else
+                    value = picked.Where(i => i < 63).Aggregate(0L, (m, i) => m | 1L << i);
+            }
+
+            var c = new GroupDef { Name = g.Name, Type = g.Type, DefaultSettings = value, Priority = g.Priority, Imc = g.Imc, ImcDefaultMask = g.ImcDefaultMask };
+            c.Options.AddRange(g.Options);
+            c.Containers.AddRange(g.Containers);
+            copy.Groups.Add(c);
+        }
+
+        return copy;
+    }
+
     public static ModDefinition Read(ModSource source)
     {
         var m = new ModDefinition();

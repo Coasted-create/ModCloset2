@@ -9,12 +9,18 @@ public sealed class MeshData
     public float[] Positions = Array.Empty<float>(); // x, y, z per vertex
     public int[] Indices = Array.Empty<int>();       // three per triangle
 
+    /// <summary> x, y, z per vertex when the mesh has normals (else empty). </summary>
+    public float[] Normals = Array.Empty<float>();
+
     /// <summary> The mesh's bones by name; per vertex <see cref="Influences"/> slots (index into BoneNames) with weights. </summary>
     public string[] BoneNames = Array.Empty<string>();
     public byte[] BoneIndices = Array.Empty<byte>();
     public float[] Weights = Array.Empty<float>();
     public int Influences;
     public int MaterialIndex;
+
+    /// <summary> Which mesh of the file this is (an index into the file's mesh table, all levels of detail). </summary>
+    public int Source;
 
     /// <summary>
     /// Parts of the mesh that attributes switch on and off: (first index into <see cref="Indices"/>, index count, bits of
@@ -54,7 +60,7 @@ public static class MdlReader
 
     // vertex element types and usages of the .mdl format
     private const byte Single1 = 0, Single2 = 1, Single3 = 2, Single4 = 3, UByte4 = 5, UByte4N = 8, Half2 = 13, Half4 = 14, UShort2 = 16, UShort4 = 17;
-    private const byte UsagePosition = 0, UsageWeights = 1, UsageBones = 2;
+    private const byte UsagePosition = 0, UsageWeights = 1, UsageBones = 2, UsageNormal = 3;
 
     private readonly record struct Element(byte Stream, byte Offset, byte Type, byte Usage);
 
@@ -87,7 +93,38 @@ public static class MdlReader
     }
 
     public static ModelData Read(byte[] b)
+        => Read(b, out _);
+
+    /// <summary> Where things are in a model file, for writing into a copy of it (see <c>Fit.MdlPatch</c>). </summary>
+    public sealed class Layout
     {
+        public int LodCount;
+        public uint[] VertexOffset = new uint[3];
+
+        /// <summary> Per level of detail: its first mesh and how many. </summary>
+        public (int First, int Count)[] LodMeshes = new (int, int)[3];
+
+        /// <summary> Per mesh: vertex count, per stream its offset (from the level's vertex data) and stride, and its position element. </summary>
+        public List<(int VertexCount, uint[] Offsets, byte[] Strides, (byte Stream, byte Offset, byte Type)? Position, (byte Stream, byte Offset, byte Type)? Normal)> Meshes = new();
+
+        /// <summary> Byte offset of the first of the header's bounding boxes (min xyzw, max xyzw), and how many follow (each 32 bytes). </summary>
+        public int BoundingBoxes;
+
+        /// <summary> Where each level of detail's indices start, and per mesh its first index and index count. </summary>
+        public uint[] IndexOffset = new uint[3];
+        public List<(uint Start, uint Count)> MeshIndices = new();
+
+        /// <summary> Where the tables are in the file (for writing indices): the levels of detail (60 bytes each), the
+        /// meshes (36), the sub-meshes (16), the shapes (16) and the shape meshes (12); and the counts. </summary>
+        public int LodsAt, MeshesAt, SubMeshesAt, ShapesAt, ShapeMeshesAt;
+        public int SubMeshCount, ShapeCount, ShapeMeshCount;
+        public List<(int First, int Count)> MeshSubMeshes = new();
+        public uint[] IndexSize = new uint[3];
+    }
+
+    public static ModelData Read(byte[] b, out Layout layout)
+    {
+        layout = new Layout();
         var m = new ModelData();
         var r = new Reader(b);
         m.Version = r.U32();
@@ -110,6 +147,10 @@ public static class MdlReader
             throw new InvalidDataException($"Unsupported model version 0x{m.Version:X}.");
         if (lodCount > 3)
             throw new InvalidDataException("Bad LOD count.");
+        layout.LodCount     = lodCount;
+        layout.VertexOffset = vertexOffset;
+        layout.IndexOffset  = indexOffset;
+        layout.IndexSize    = indexSize;
 
         var dataOffset = (long)HeaderSize + runtime + stack;
         if (dataOffset > b.Length)
@@ -191,12 +232,14 @@ public static class MdlReader
         r.Skip(elementIdCount * 32);
 
         // LOD 0 only: its first mesh and mesh count.
+        layout.LodsAt = r.Position;
         var lod0MeshIndex = 0;
         var lod0MeshCount = 0;
         for (var i = 0; i < 3; ++i)
         {
             var meshIndex = r.U16();
             var count     = r.U16();
+            layout.LodMeshes[i] = (meshIndex, count);
             if (i == 0)
             {
                 lod0MeshIndex = meshIndex;
@@ -210,6 +253,7 @@ public static class MdlReader
             r.Skip(3 * 40); // extra LODs
 
         var meshes = new List<Mesh>();
+        layout.MeshesAt = r.Position;
         for (var i = 0; i < meshCount; ++i)
         {
             var me = new Mesh { VertexCount = r.U16() };
@@ -224,12 +268,25 @@ public static class MdlReader
             for (var k = 0; k < 3; ++k) me.Strides[k] = r.U8();
             r.U8(); // stream count
             meshes.Add(me);
+            layout.MeshIndices.Add((me.StartIndex, me.IndexCount));
+            layout.MeshSubMeshes.Add((me.SubMeshIndex, me.SubMeshCount));
+            if (i < declarations.Count)
+            {
+                var decl = declarations[i];
+                (byte, byte, byte)? Find(byte usage)
+                    => decl.FirstOrDefault(e => e.Usage == usage) is { Stream: < 3 } e && decl.Any(x => x.Usage == usage) ? (e.Stream, e.Offset, e.Type) : null;
+                layout.Meshes.Add((me.VertexCount, me.Offsets, me.Strides, Find(UsagePosition), Find(UsageNormal)));
+            }
+            else
+                layout.Meshes.Add((me.VertexCount, me.Offsets, me.Strides, null, null));
         }
 
         for (var i = 0; i < attributeCount; ++i)
             m.Attributes.Add(S(r.U32()));
         r.Skip(terrainShadowMeshCount * 20);
         var subMeshes = new List<(uint Offset, uint Count, uint Mask)>();
+        layout.SubMeshesAt  = r.Position;
+        layout.SubMeshCount = subMeshCount;
         for (var i = 0; i < subMeshCount; ++i)
         {
             var offset = r.U32();
@@ -276,17 +333,22 @@ public static class MdlReader
             r.Skip(boneTableArrayCountTotal * 2);
         }
 
+        layout.ShapesAt       = r.Position;
+        layout.ShapeCount     = shapeCount;
         for (var i = 0; i < shapeCount; ++i)
         {
             m.Shapes.Add(S(r.U32()));
             r.Skip(12);
         }
 
+        layout.ShapeMeshesAt  = r.Position;
+        layout.ShapeMeshCount = shapeMeshCount;
         r.Skip(shapeMeshCount * 12 + shapeValueCount * 4);
         var boneMapBytes = r.U32();
         r.Skip((int)Math.Min(boneMapBytes, int.MaxValue));
         var pad = r.U8();
         r.Skip(pad);
+        layout.BoundingBoxes = r.Position;
         for (var i = 0; i < 8; ++i)
             m.BoundingBox[i] = r.F32();
 
@@ -301,6 +363,7 @@ public static class MdlReader
         for (var mi = lod0MeshIndex; mi < lod0MeshIndex + lod0MeshCount && mi < meshes.Count; ++mi)
             if (mi < declarations.Count && Decode(b, m, meshes[mi], declarations[mi], boneTables, vBase, iBase) is { } mesh)
             {
+                mesh.Source = mi;
                 // Sub-mesh index offsets count from the start of the LOD's index buffer, not the mesh.
                 var me = meshes[mi];
                 for (var k = 0; k < me.SubMeshCount && me.SubMeshIndex + k < subMeshes.Count; ++k)
@@ -337,6 +400,19 @@ public static class MdlReader
             d.Positions[v * 3]     = x;
             d.Positions[v * 3 + 1] = y;
             d.Positions[v * 3 + 2] = z;
+        }
+
+        if (decl.FirstOrDefault(e => e.Usage == UsageNormal) is { } ne && decl.Any(e => e.Usage == UsageNormal) && ne.Stream < 3)
+        {
+            d.Normals = new float[n * 3];
+            for (var v = 0; v < n; ++v)
+            {
+                var at = vBase + mesh.Offsets[ne.Stream] + (long)v * mesh.Strides[ne.Stream] + ne.Offset;
+                var (x, y, z) = ReadXyz(data, at, ne.Type);
+                d.Normals[v * 3]     = float.IsFinite(x) ? x : 0;
+                d.Normals[v * 3 + 1] = float.IsFinite(y) ? y : 0;
+                d.Normals[v * 3 + 2] = float.IsFinite(z) ? z : 0;
+            }
         }
 
         var indexStart = iBase + mesh.StartIndex * 2L;

@@ -50,6 +50,7 @@ public sealed class Plugin : IDalamudPlugin
     private bool _facesWereOpen;
     private readonly LooksFileStore _looksFile;
     private readonly ColourFileStore _colourFile;
+    private FitBodies? _fitBodies;
 
     public Configuration Config { get; }
     public Ipc Ipc { get; }
@@ -122,6 +123,27 @@ public sealed class Plugin : IDalamudPlugin
             Session.PhotoGameFiles = gameFiles;
             Session.PhotoMaker  = new ModCloset2.Photo.PhotoMaker(gameFiles);
 
+            // the fit check: how a piece sits on the body the player wears (the files the player's collection uses for
+            // the bare body's models), on a thread of its own when the panel shows the piece; nothing is written
+            _fitBodies = new FitBodies(Ipc, framework, gameFiles, dir => Library.Mod(dir)?.Name);
+            Session.FitChecker   = new ModCloset2.Fit.FitChecker();
+            Session.FitBody      = _fitBodies.Read;
+            Session.FitBodyStamp = () => _fitBodies.Stamp;
+            Session.FitPose       = () => objects.LocalPlayer is { } me ? PoseReader.Read(me.Address) : null;
+            Session.FitSkeleton   = () => objects.LocalPlayer is { } me ? PoseReader.ReadSkeleton(me.Address) : null;
+            Session.BlenderRoot   = Path.Combine(configDir, "blender");
+            Session.PreviewRoot   = Path.Combine(configDir, "fitview");
+            Session.ClearPreviews();
+            Session.LaunchBlender = script => BlenderLauncher.Launch(Config.BlenderPath, script);
+            Session.FitBodyMods  = () =>
+            {
+                var root = Ipc.ModDirectory();
+                if (root.Length == 0)
+                    return Array.Empty<(string, string)>();
+                return Ipc.ModList().Where(m => ModCloset2.Detect.BodyMods.NamedAfter(m.Value) is not null)
+                    .Select(m => (m.Value, Path.Combine(root, m.Key))).Take(40).ToList();
+            };
+
             // the colours: what shows comes from the session's tries and the wardrobe's kept outfit, their memory is kept
             // with the session's remembered things, and every change is one step of the session's history
             var world = new ColourWorld(Session, Wardrobe, () => _game.PlayerAddress, _game.WhyNot, GameItemIn, busy: () => _game.Zoning,
@@ -158,7 +180,7 @@ public sealed class Plugin : IDalamudPlugin
             _window.OnYouRequested = _onYou.Start;
             _commands.AddHandler(Command, new CommandInfo(OnCommand)
             {
-                HelpMessage = "Open Mod Closet 2. /closet2 rescan reads your mods again; /closet2 census writes the census file; /closet2 debug opens the plain window.",
+                HelpMessage = "Open Mod Closet 2. /closet2 rescan reads your mods again; /closet2 census writes the census file; /closet2 debug opens the plain window; /closet2 blender <path of blender.exe> says where Blender is.",
             });
 
             _pi.UiBuilder.Draw       += _windows.Draw;
@@ -337,7 +359,23 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnCommand(string _, string arguments)
     {
-        switch (arguments.Trim().ToLowerInvariant())
+        // "/closet2 blender C:\Program Files\Blender Foundation\Blender 4.2\blender.exe": where Blender is
+        var args = arguments.Trim();
+        if (args.StartsWith("blender", StringComparison.OrdinalIgnoreCase) && (args.Length == 7 || char.IsWhiteSpace(args[7])))
+        {
+            var path = args[7..].Trim().Trim('"');
+            Config.BlenderPath = path;
+            SaveConfig();
+            if (path.Length == 0)
+                _chat.Print(Loc.T("[Mod Closet 2] Blender is looked for where it is usually installed."));
+            else if (File.Exists(path))
+                _chat.Print(Loc.F("[Mod Closet 2] Blender is at {0}.", path));
+            else
+                _chat.PrintError(Loc.F("[Mod Closet 2] There is no file at {0}. Give the path of blender.exe.", path));
+            return;
+        }
+
+        switch (args.ToLowerInvariant())
         {
             case "":
                 _window.Toggle();
@@ -480,6 +518,7 @@ public sealed class Plugin : IDalamudPlugin
         // session, wardrobe, looks, colours and their files, in the order that leaves nothing behind (ClosetShutdown)
         ClosetShutdown.Run(Session, Wardrobe is null ? null : Wardrobe.Dispose, Looks, _looksFile, Colours, _colourFile, started, Failed);
 
+        Step("fit", _fitBodies is null ? null : _fitBodies.Dispose);
         Step("journal", Journal is null ? null : Journal.Flush);
         Step("library", Library is null ? null : Library.Dispose);
         Step("game", _game is null ? null : _game.Dispose);

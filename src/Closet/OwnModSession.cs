@@ -472,6 +472,12 @@ public sealed partial class ClosetSession
         public volatile string? Error;
         public volatile bool Stopped;
         public volatile bool Over;
+
+        /// <summary> A fit change saved as a new mod: a piece of its own, not noted as a copy of the original. </summary>
+        public bool Fitted;
+
+        /// <summary> A fit change: called when it is written (with its folder) or not (null). </summary>
+        public Action<string?>? WhenDone;
     }
 
     /// <summary> The new mod being written (one at a time). </summary>
@@ -488,9 +494,35 @@ public sealed partial class ClosetSession
         => MakeOwnModCore(part, name, to);
 
     private void MakeOwnModCore(PartKey part, string name, Hands to)
+        => MakeOwnModCore(part, name, to, null, string.Empty);
+
+    /// <summary>
+    /// A fit change saved as a new mod (FitSession): the copy of the piece with its changed model, named after the piece
+    /// and the change ("Summer Set · Top (fitted to Rue L)"). It is not noted as a copy: the original keeps its card.
+    /// </summary>
+    private bool StartOwnWrite(PartKey part, string what, IReadOnlyDictionary<string, byte[]> replace, string changed, Action<string?> done)
     {
         if (!OwnModsOn)
-            return;
+            return false;
+        var plan  = OwnModOfCore(part, Hands.Both);
+        var thing = ThingOf(part);
+        if (thing.Count == 0 || !_ownPlans.TryGetValue((LeadOf(thing[0].Key), Hands.Both), out var entry) || !entry.Finished)
+        {
+            SetStatus(plan is { State: OwnModState.No } no ? no.Why : Loc.T("The closet is still looking at the mod's files. Try again in a moment."), plan?.State == OwnModState.No);
+            return false;
+        }
+
+        if (!MakeOwnModCore(part, FreeName($"{entry.Name} ({what})"), Hands.Both, replace, changed))
+            return false;
+        if (_ownWrite is { } job)
+            job.WhenDone = done;
+        return true;
+    }
+
+    private bool MakeOwnModCore(PartKey part, string name, Hands to, IReadOnlyDictionary<string, byte[]>? replace, string changed)
+    {
+        if (!OwnModsOn)
+            return false;
         Sync();
 
         // Whenever no copy starts, the status line says why (the sheet closes when the plan does not turn to Making).
@@ -498,45 +530,48 @@ public sealed partial class ClosetSession
         if (_ownWrite is not null)
         {
             SetStatus(Loc.T("A mod of its own is still being made. Wait until it is done."), false);
-            return;
+            return false;
         }
 
         var thing = ThingOf(part);
         if (thing.Count == 0)
         {
             SetStatus(Loc.T("This piece is not in the closet any more."), true);
-            return;
+            return false;
         }
 
         var lead = LeadOf(thing[0].Key);
-        if (!_ownPlans.TryGetValue((lead, to), out var entry) || PlanOf(entry) is not { State: OwnModState.Ready } plan || entry.Content is not { } content)
+        // a fit change may be saved from a mod that is only this piece (the copy then is the piece with its new fit)
+        var fitted = replace is { Count: > 0 };
+        if (!_ownPlans.TryGetValue((lead, to), out var entry) || entry.Content is not { Possible: true } content
+         || (fitted ? !entry.Finished : PlanOf(entry) is not { State: OwnModState.Ready }))
         {
             var now = OwnModOfCore(part, to);
             SetStatus(now is { State: OwnModState.No } no ? no.Why : Loc.T("The closet is still looking at the mod's files. Try again in a moment."), now?.State == OwnModState.No);
-            return;
+            return false;
         }
 
         // the plan must still be the one for the mod and the options as they are now
         if (!ReferenceEquals(entry.Mod, thing[0].Mod) || !SameOptions(entry.Chosen, ChosenFor(thing)))
         {
             SetStatus(Loc.T("The mod or its options changed meanwhile. Try again in a moment."), false);
-            return;
+            return false;
         }
 
         name = string.Join(' ', (name ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (name.Length == 0)
-            name = plan.Name;
-        if (!name.Equals(plan.Name, StringComparison.OrdinalIgnoreCase) && NameTaken(name))
+            name = entry.Name;
+        if (!name.Equals(entry.Name, StringComparison.OrdinalIgnoreCase) && NameTaken(name))
         {
             SetStatus(Loc.F("There is a mod called “{0}” already. Pick another name.", name), true);
-            return;
+            return false;
         }
 
         var root = PenumbraMods!.ModRoot();
         if (root.Length == 0)
         {
             SetStatus(Loc.T("Penumbra did not say where its mods are. Nothing was changed."), true);
-            return;
+            return false;
         }
 
         var job = new OwnWrite
@@ -547,7 +582,12 @@ public sealed partial class ClosetSession
             Thing = thing.ToList(),
             Total = content.Files,
         };
-        var how   = new OwnModWrite { ModRoot = root, Name = name, Piece = entry.Piece, MadeBy = MadeBy };
+        var how = new OwnModWrite
+        {
+            ModRoot = root, Name = name, Piece = entry.Piece, MadeBy = MadeBy,
+            Replace = replace ?? new Dictionary<string, byte[]>(), Changed = changed,
+        };
+        job.Fitted = replace is { Count: > 0 };
         var maker = OwnModMaker!;
         job.Thread = new Thread(() =>
         {
@@ -580,6 +620,7 @@ public sealed partial class ClosetSession
         _ownWrite = job;
         job.Thread.Start();
         Changed();
+        return true;
     }
 
     /// <summary> Game's thread: takes what the writing gave back, and says when the new card is there. </summary>
@@ -600,6 +641,8 @@ public sealed partial class ClosetSession
 
     private void Finish(OwnWrite job)
     {
+        if (job.Fitted)
+            job.WhenDone?.Invoke(job.Error is null && !job.Stopped && job.Folder is { Length: > 0 } f ? f : null);
         if (job.Stopped || job.Stop.IsCancellationRequested)
             return;
         var entry = job.Entry;
@@ -626,7 +669,8 @@ public sealed partial class ClosetSession
             _log?.Invoke($"Penumbra calls for a new mod failed: {ex.Message}");
         }
 
-        Remember(folder, job);
+        if (!job.Fitted)
+            Remember(folder, job);
         if (added)
             _ownAnnounce = (folder, job.Name, _now() + OwnModShows);
         else

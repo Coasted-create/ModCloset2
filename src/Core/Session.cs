@@ -463,6 +463,82 @@ public interface IClosetSession
 
     StatusLine? Status { get; }
     void OpenInPenumbra(PartKey part);
+
+    /// <summary>
+    /// How a piece fits the body the player wears (the panel's "Fit" block). Asking starts a check when none is known for
+    /// the piece with its current options; meanwhile it answers <see cref="FitState.Checking"/>.
+    /// </summary>
+    FitView Fit(PartKey part) => FitView.None;
+
+    /// <summary> Forgets the piece's fit answer, so the next <see cref="Fit"/> checks it again. </summary>
+    void CheckFitAgain(PartKey part) { }
+
+    /// <summary> Works out the automatic fix of a piece's fit (shown in <see cref="FitView.Change"/>; nothing is written). </summary>
+    void FixFit(PartKey part) { }
+
+    /// <summary> Works out the piece with its small holes over gaps closed (shown in <see cref="FitView.Change"/>). </summary>
+    void FillFitHoles(PartKey part) { }
+
+    /// <summary> Works out the piece ported from one of the bodies its check offers (an index into <see cref="FitReport.Sources"/>). </summary>
+    void PortFit(PartKey part, int source) { }
+
+    /// <summary> Saves the worked-out change as a new mod beside the original (the original stays as it is). </summary>
+    void SaveFitChange(PartKey part) { }
+
+    /// <summary> Forgets the worked-out change. </summary>
+    void DropFitChange(PartKey part) { }
+
+    /// <summary> Opens the piece in Blender, with the body beside it; what comes back shows as a change (<see cref="FitView.Change"/>). </summary>
+    void OpenInBlender(PartKey part) { }
+
+    /// <summary> Stops waiting for the piece to come back from Blender (Blender itself stays open). </summary>
+    void CloseBlender(PartKey part) { }
+
+    /// <summary> Checks the piece in the pose you stand in now (shown in <see cref="FitView.InPose"/>). </summary>
+    void CheckFitInPose(PartKey part) { }
+
+    /// <summary> Forgets the check in a pose. </summary>
+    void DropFitInPose(PartKey part) { }
+
+    /// <summary> Checks the piece sitting, running, with arms up and bending forward (shown in <see cref="FitView.InPoses"/>). </summary>
+    void CheckFitInStandardPoses(PartKey part) { }
+    void DropFitInStandardPoses(PartKey part) { }
+
+    /// <summary> Draws the piece on your body in 3D, turned <paramref name="yawDegrees"/>, coloured by clipping (<see cref="FitView.Preview"/>). </summary>
+    void ShowFitIn3D(PartKey part, float yawDegrees) { }
+    void DropFitIn3D(PartKey part) { }
+
+    /// <summary> Sets how strict the fit check is for the body you wear (-1 relaxed, 0 normal, 1 strict). </summary>
+    void SetFitStrictness(int strictness) { }
+
+    /// <summary>
+    /// Ports a piece to the body you wear or are trying on, from the body its names point to (or the first installed
+    /// one), checking it first when needed. The result shows in <see cref="FitView.Change"/>; <see cref="SaveFitChange"/>
+    /// saves it. For the new look's clothes step.
+    /// </summary>
+    void PortToMyBody(PartKey part) { }
+
+    /// <summary> How a piece fits, from its last check (None when it has not been checked). For a mark on its card. </summary>
+    FitBadge FitBadgeOf(PartKey part) => FitBadge.None;
+
+    /// <summary> Checks every piece of a shelf, or everything worn now (""), in the background; cards get their marks. </summary>
+    void CheckFitOfAll(string piece) { }
+
+    /// <summary> How far checking many pieces is: (done, of), or null when nothing is queued. </summary>
+    (int Done, int Of)? FitQueueProgress => null;
+
+    /// <summary>
+    /// "Make this look work": every piece worn that does not fit is ported (from the body it names), fixed and filled,
+    /// saved as a new mod beside its original and put on. <paramref name="portOnly"/>: only port them.
+    /// </summary>
+    void MakeLookWork(bool portOnly) { }
+
+    /// <summary> Where "Make this look work" stands (null: not running and nothing to show). </summary>
+    FitLookView? FitLook => null;
+
+    /// <summary> Stops "Make this look work" after the piece it is on; closes its report when done. </summary>
+    void StopFitLook() { }
+    void CloseFitLook() { }
     void Rescan();
 
     /// <summary> Writes the census file (what the mods contain, for tuning the detection) and reports where it is in Status. </summary>

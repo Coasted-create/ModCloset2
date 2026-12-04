@@ -109,6 +109,7 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
             ReconcileTries();
             UpdateCensus();
             UpdateOwnMods();
+            UpdateFit();
             UpdatePhotos();
         }
         catch (Exception ex)
@@ -272,6 +273,7 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
             PruneUndo();
             UpdateCensus();
             UpdateOwnMods();
+            UpdateFit();
 
             if (_searchDue is { } due && _now() >= due)
                 _viewDirty = true;
@@ -4120,6 +4122,7 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
     {
         StopOwnMods();
         StopPhotos();
+        StopFit();
         _censusCancel?.Cancel();
         if (_census is { } thread && !thread.Join(TimeSpan.FromSeconds(3)))
             _log?.Invoke("the census did not stop in time");
