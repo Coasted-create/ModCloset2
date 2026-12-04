@@ -569,7 +569,7 @@ public sealed partial class WindowFace
         if (result.Dropped > 0)
             y = Text(y, Loc.F("{0} faces deleted.", result.Dropped), false);
         if (result.Added > 0)
-            y = Text(y, Loc.F("{0} new faces made in Blender are left out: only moved points and deleted faces come back for now.", result.Added), true);
+            y = Text(y, Loc.F("{0} new faces made in Blender came in; their new points take the colours and weights of the points next to them.", result.Added), false);
         var after = result.After;
         if (!after.Checked)
             y = Text(y, Loc.T(after.Problem), false);

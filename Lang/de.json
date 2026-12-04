@@ -880,5 +880,6 @@
   "Running": "Laufend",
   "Arms up": "Arme hoch",
   "Bending forward": "Vorgebeugt",
-  "{0}: no clipping or gaps found.": "{0}: kein Durchstechen und keine Lücken gefunden."
+  "{0}: no clipping or gaps found.": "{0}: kein Durchstechen und keine Lücken gefunden.",
+  "{0} new faces made in Blender came in; their new points take the colours and weights of the points next to them.": "{0} neue Flächen aus Blender wurden übernommen; ihre neuen Punkte übernehmen Farben und Gewichte der Punkte daneben."
 }

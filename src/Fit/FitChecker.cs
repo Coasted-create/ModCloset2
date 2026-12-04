@@ -379,8 +379,8 @@ public sealed class FitChecker : IFitChecker
             var original = File.ReadAllBytes(Path.Combine(folder, BlenderSwap.Original));
             var back     = BlenderSwap.Decode(File.ReadAllBytes(Path.Combine(folder, BlenderSwap.Back)));
             var result   = BlenderSwap.Apply(original, back);
-            if (result.Moved == 0 && result.Dropped == 0)
-                return FitChange.Refused(result.Added > 0 ? "Only new faces came back from Blender; they cannot be brought back yet." : "Nothing changed in Blender.");
+            if (result.Moved == 0 && result.Dropped == 0 && result.Added == 0)
+                return FitChange.Refused("Nothing changed in Blender.");
             var moved = MdlReader.TryRead(result.Bytes, out var why);
             if (moved is null)
                 return FitChange.Refused("The piece's model cannot be changed.", why);

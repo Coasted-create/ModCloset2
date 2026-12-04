@@ -11,7 +11,7 @@ namespace ModCloset2.Fit;
 /// (original.mdl), its first level of detail and the body beside it as simple meshes (piece.mcx), and the small Blender
 /// add-on that opens them and sends the piece back (back.mcx). What comes back is written into a copy of the original
 /// model: points moved in Blender move (and the lower levels of detail and shape keys with them), faces deleted in
-/// Blender are taken out. New faces made in Blender are not brought back: the model keeps the author's vertices.
+/// Blender are taken out, and new faces come in (new points copy the UVs, colour and weights of the nearest old point).
 /// </summary>
 public static class BlenderSwap
 {
@@ -84,7 +84,11 @@ public static class BlenderSwap
     // ======== bringing it back ========
 
     /// <summary> What came back from Blender, written into the original model. </summary>
-    public sealed record Result(byte[] Bytes, int Moved, float MostMm, int Dropped, int Added, int Missing);
+    /// <param name="Added"> New faces made in Blender, brought back (their new points copy the nearest old point's UVs and weights). </param>
+    public sealed record Result(byte[] Bytes, int Moved, float MostMm, int Dropped, int Added, int Missing)
+    {
+        public int NewPoints { get; init; }
+    }
 
     /// <summary>
     /// Writes what came back into a copy of the original model. Parts are matched by name; a part that did not come back
@@ -97,6 +101,8 @@ public static class BlenderSwap
         var byName = back.Where(p => !p.Reference).GroupBy(p => p.Name).ToDictionary(g => g.Key, g => g.First());
         var moves  = new Dictionary<(int Mesh, int Vertex), Vector3>();
         var drop   = new List<(int, int)>();
+        var newVertices = new Dictionary<int, IReadOnlyList<(int Template, Vector3 Position)>>();
+        var newFaces    = new Dictionary<int, int[]>();
         var lod0   = new List<Vector3>();
         var lod0M  = new List<Vector3>();
         int moved = 0, added = 0, missing = 0;
@@ -139,21 +145,61 @@ public static class BlenderSwap
                 }
             }
 
-            // the faces that are still there, by their points' ids
-            var kept = new HashSet<(int, int, int)>();
+            // the faces that are still there, by their points' ids; the rest of what came back is new
+            var before = new HashSet<(int, int, int)>();
+            for (var t = 0; t + 2 < w.Triangles.Length; t += 3)
+                before.Add(Sorted(w.Triangles[t], w.Triangles[t + 1], w.Triangles[t + 2]));
+            var kept     = new HashSet<(int, int, int)>();
+            var vertexOf = new Dictionary<int, int>(); // a point that came back → the mesh's vertex for it
+            var count    = model.Meshes.First(m => m.Source == w.Mesh).VertexCount;
+            var fresh    = new List<(int Template, Vector3 Position)>();
+            var faces    = new List<int>();
+            int Vertex(int i)
+            {
+                if (vertexOf.TryGetValue(i, out var v))
+                    return v;
+                if (own[i])
+                    return vertexOf[i] = w.Vertices[part.Ids[i]][0];
+                // a new point: a copy of the vertex of the nearest point that was there before
+                var best = 0;
+                var bestD = float.MaxValue;
+                for (var k = 0; k < w.Points.Length; ++k)
+                {
+                    var dd = Vector3.DistanceSquared(w.Points[k], part.Points[i]);
+                    if (dd < bestD)
+                    {
+                        bestD = dd;
+                        best  = k;
+                    }
+                }
+
+                fresh.Add((w.Vertices[best][0], part.Points[i]));
+                return vertexOf[i] = count + fresh.Count - 1;
+            }
+
             for (var t = 0; t + 2 < part.Triangles.Length; t += 3)
             {
                 int a = part.Triangles[t], b = part.Triangles[t + 1], c = part.Triangles[t + 2];
-                if (a < 0 || b < 0 || c < 0 || a >= own.Length || b >= own.Length || c >= own.Length)
+                if (a < 0 || b < 0 || c < 0 || a >= own.Length || b >= own.Length || c >= own.Length || a == b || b == c || a == c)
                     continue;
-                if (!own[a] || !own[b] || !own[c])
+                if (own[a] && own[b] && own[c] && before.Contains(Sorted(part.Ids[a], part.Ids[b], part.Ids[c])))
                 {
-                    ++added;
+                    kept.Add(Sorted(part.Ids[a], part.Ids[b], part.Ids[c]));
                     continue;
                 }
 
-                kept.Add(Sorted(part.Ids[a], part.Ids[b], part.Ids[c]));
+                if (!float.IsFinite(part.Points[a].X + part.Points[b].X + part.Points[c].X))
+                    continue;
+                faces.AddRange(new[] { Vertex(a), Vertex(b), Vertex(c) });
+                ++added;
             }
+
+            if (count + fresh.Count > ushort.MaxValue)
+                throw new InvalidDataException("Too many new points came back from Blender for one mesh.");
+            if (fresh.Count > 0)
+                newVertices[w.Mesh] = fresh;
+            if (faces.Count > 0)
+                newFaces[w.Mesh] = faces.ToArray();
 
             for (var t = 0; t + 2 < w.Triangles.Length; t += 3)
             {
@@ -179,7 +225,11 @@ public static class BlenderSwap
 
         if (drop.Count > 0)
             bytes = MdlPatch.DropTriangles(bytes, drop);
-        return new Result(bytes, moved, most * 1000, drop.Count, added, missing);
+        if (newVertices.Count > 0)
+            bytes = MdlPatch.AddVertices(bytes, newVertices);
+        if (newFaces.Count > 0)
+            bytes = MdlPatch.AddTriangles(bytes, newFaces);
+        return new Result(bytes, moved, most * 1000, drop.Count, added, missing) { NewPoints = newVertices.Values.Sum(v => v.Count) };
     }
 
     private static (int, int, int) Sorted(int a, int b, int c)
@@ -287,7 +337,7 @@ public static class BlenderSwap
     /// <summary> The add-on: a "Mod Closet" tab in the 3D view's sidebar with "Send back to Mod Closet". Installable on its own too. </summary>
     public const string AddOnSource = """
         # Mod Closet 2's Blender add-on: opens a piece Mod Closet sends, and sends it back.
-        # Points you move and faces you delete come back to the game model; new faces do not (yet).
+        # Points you move, faces you delete and new faces you make come back to the game model.
         bl_info = {
             "name": "Mod Closet",
             "author": "Mod Closet 2",
@@ -445,8 +495,8 @@ public static class BlenderSwap
                 if title:
                     col.label(text=title)
                 col.operator("modcloset.send_back", icon="EXPORT")
-                col.label(text="Move points or delete faces;")
-                col.label(text="new faces do not come back.")
+                col.label(text="Your body is there to see;")
+                col.label(text="only the piece is sent back.")
 
 
         _classes = (MODCLOSET_OT_send_back, MODCLOSET_PT_panel)
