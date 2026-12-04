@@ -17,10 +17,14 @@ public sealed class DisplacementField
     private readonly Dictionary<(int, int, int), List<(Vector3 P, Vector3 D)>> _cells = new();
 
     public DisplacementField(FitMesh mesh, Vector3[] moves)
+        : this(mesh.Positions, moves)
+    { }
+
+    public DisplacementField(IReadOnlyList<Vector3> positions, IReadOnlyList<Vector3> moves)
     {
-        for (var i = 0; i < mesh.Positions.Length; ++i)
+        for (var i = 0; i < positions.Count; ++i)
         {
-            var p = mesh.Positions[i];
+            var p = positions[i];
             _exact[Weld(p)] = moves[i];
             var k = Cell(p);
             if (!_cells.TryGetValue(k, out var list))

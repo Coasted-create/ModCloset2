@@ -278,6 +278,72 @@ public sealed class FitChecker : IFitChecker
         };
     }
 
+    // ======== Blender (plan phase 4) ========
+
+    public string ToBlender(FitAsk ask, string folder, string title, CancellationToken stop)
+    {
+        try
+        {
+            var (loaded, refusal) = Load(ask, stop);
+            if (loaded is null)
+                return refusal!.Problem;
+            using var l = loaded;
+            BlenderSwap.Write(folder, l.Bytes, l.Own.Concat(l.Others).ToList(), title);
+            return string.Empty;
+        }
+        catch (OperationCanceledException)
+        {
+            return "The change was stopped.";
+        }
+        catch (Exception)
+        {
+            return "The files for Blender could not be written.";
+        }
+    }
+
+    public FitChange FromBlender(FitAsk ask, string folder, CancellationToken stop)
+    {
+        try
+        {
+            var watch = Stopwatch.StartNew();
+            var (loaded, refusal) = Load(ask, stop);
+            if (loaded is null)
+                return FitChange.Refused(refusal!.Problem, refusal.Detail);
+            using var l = loaded;
+            var original = File.ReadAllBytes(Path.Combine(folder, BlenderSwap.Original));
+            var back     = BlenderSwap.Decode(File.ReadAllBytes(Path.Combine(folder, BlenderSwap.Back)));
+            var result   = BlenderSwap.Apply(original, back);
+            if (result.Moved == 0 && result.Dropped == 0)
+                return FitChange.Refused(result.Added > 0 ? "Only new faces came back from Blender; they cannot be brought back yet." : "Nothing changed in Blender.");
+            var moved = MdlReader.TryRead(result.Bytes, out var why);
+            if (moved is null)
+                return FitChange.Refused("The piece's model cannot be changed.", why);
+            return new FitChange
+            {
+                Kind    = FitChangeKind.Blender,
+                Local   = l.Local,
+                Bytes   = result.Bytes,
+                MostMm  = result.MostMm,
+                Moved   = result.Moved,
+                Dropped = result.Dropped,
+                Added   = result.Added,
+                After   = Scan(l, moved, watch, stop),
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            return FitChange.Refused("The change was stopped.");
+        }
+        catch (InvalidDataException ex)
+        {
+            return FitChange.Refused("What came back from Blender cannot be read.", ex.Message);
+        }
+        catch (Exception ex)
+        {
+            return FitChange.Refused("The change failed.", ex.ToString());
+        }
+    }
+
     // ======== bodies to port from ========
 
     /// <summary>

@@ -106,6 +106,9 @@ public enum FitChangeKind : byte
 
     /// <summary> Move the piece from the body it was made for to the body you wear, then fix what is left (phase 3). </summary>
     Port,
+
+    /// <summary> The piece as it came back from Blender (phase 4). </summary>
+    Blender,
 }
 
 /// <summary> A changed model of a piece, not yet written anywhere, and how it fits after the change. </summary>
@@ -127,6 +130,10 @@ public sealed class FitChange
     /// <summary> How far the piece moved at most (millimetres), and how many of its points moved more than half a millimetre. </summary>
     public float MostMm { get; init; }
     public int Moved { get; init; }
+
+    /// <summary> <see cref="FitChangeKind.Blender"/>: faces deleted there (taken out), and new faces made there (not brought back). </summary>
+    public int Dropped { get; init; }
+    public int Added { get; init; }
 
     /// <summary> The check of the changed model on the body you wear. </summary>
     public FitReport After { get; init; } = new();
@@ -156,6 +163,17 @@ public interface IFitChecker
     /// <summary> Works out a changed model of the piece (nothing is written). <paramref name="from"/> for a port. Never throws. </summary>
     FitChange Change(FitAsk ask, FitChangeKind kind, FitBodySource? from, CancellationToken stop)
         => FitChange.Refused("This change is not available.");
+
+    /// <summary>
+    /// Writes the work folder for Blender (it must exist): the piece's model as worn now, it and the body beside it as
+    /// meshes, and the add-on. Returns "" or why it cannot (one translated-later sentence). Never throws.
+    /// </summary>
+    string ToBlender(FitAsk ask, string folder, string title, CancellationToken stop)
+        => "This change is not available.";
+
+    /// <summary> The piece as it came back from Blender into the work folder, checked on the body you wear. Never throws. </summary>
+    FitChange FromBlender(FitAsk ask, string folder, CancellationToken stop)
+        => FitChange.Refused("This change is not available.");
 }
 
 /// <summary> Where the fit check of a piece stands. </summary>
@@ -173,8 +191,14 @@ public readonly record struct FitView(FitState State, FitReport? Report)
     /// <summary> A change being worked out or done for the piece (null: none asked for). </summary>
     public FitChangeView? Change { get; init; }
 
+    /// <summary> The piece is open in Blender, or being opened (null: it is not). </summary>
+    public FitBlenderView? Blender { get; init; }
+
     public static readonly FitView None = new(FitState.None, null);
 }
 
 /// <summary> A change of a piece's model the user asked for: working, or done (then it can be saved as a new mod). </summary>
 public sealed record FitChangeView(FitChangeKind Kind, string From, bool Working, FitChange? Result, bool Saving);
+
+/// <summary> A piece sent to Blender: being opened, open (waiting for it to come back), or why it could not be opened. </summary>
+public sealed record FitBlenderView(bool Opening, string Problem);

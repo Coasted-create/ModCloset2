@@ -129,6 +129,8 @@ public sealed class Plugin : IDalamudPlugin
             Session.FitChecker   = new ModCloset2.Fit.FitChecker();
             Session.FitBody      = _fitBodies.Read;
             Session.FitBodyStamp = () => _fitBodies.Stamp;
+            Session.BlenderRoot   = Path.Combine(configDir, "blender");
+            Session.LaunchBlender = script => BlenderLauncher.Launch(Config.BlenderPath, script);
             Session.FitBodyMods  = () =>
             {
                 var root = Ipc.ModDirectory();
@@ -174,7 +176,7 @@ public sealed class Plugin : IDalamudPlugin
             _window.OnYouRequested = _onYou.Start;
             _commands.AddHandler(Command, new CommandInfo(OnCommand)
             {
-                HelpMessage = "Open Mod Closet 2. /closet2 rescan reads your mods again; /closet2 census writes the census file; /closet2 debug opens the plain window.",
+                HelpMessage = "Open Mod Closet 2. /closet2 rescan reads your mods again; /closet2 census writes the census file; /closet2 debug opens the plain window; /closet2 blender <path of blender.exe> says where Blender is.",
             });
 
             _pi.UiBuilder.Draw       += _windows.Draw;
@@ -353,7 +355,23 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnCommand(string _, string arguments)
     {
-        switch (arguments.Trim().ToLowerInvariant())
+        // "/closet2 blender C:\Program Files\Blender Foundation\Blender 4.2\blender.exe": where Blender is
+        var args = arguments.Trim();
+        if (args.StartsWith("blender", StringComparison.OrdinalIgnoreCase) && (args.Length == 7 || char.IsWhiteSpace(args[7])))
+        {
+            var path = args[7..].Trim().Trim('"');
+            Config.BlenderPath = path;
+            SaveConfig();
+            if (path.Length == 0)
+                _chat.Print(Loc.T("[Mod Closet 2] Blender is looked for where it is usually installed."));
+            else if (File.Exists(path))
+                _chat.Print(Loc.F("[Mod Closet 2] Blender is at {0}.", path));
+            else
+                _chat.PrintError(Loc.F("[Mod Closet 2] There is no file at {0}. Give the path of blender.exe.", path));
+            return;
+        }
+
+        switch (args.ToLowerInvariant())
         {
             case "":
                 _window.Toggle();

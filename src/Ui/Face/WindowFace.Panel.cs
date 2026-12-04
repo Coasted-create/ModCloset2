@@ -437,7 +437,8 @@ public sealed partial class WindowFace
                 y += _c.LineHeight(Theme.Small) + P(2);
             }
 
-            y = FitChangeBlock(x, y + P(8), w, part, report, fit.Change, draw);
+            y = FitChangeBlock(x, y + P(8), w, part, report, fit, draw);
+            y = FitBlenderBlock(x, y, w, part, fit, draw);
         }
 
         return y + P(16);
@@ -447,8 +448,9 @@ public sealed partial class WindowFace
     /// What can be changed about the fit (plan phases 2 and 3): the automatic fix and the ports from the bodies installed;
     /// while one is worked out, that it is; when it is, how the piece fits after it, saved as a new mod or dropped.
     /// </summary>
-    private float FitChangeBlock(float x, float y, float w, PartKey part, FitReport report, FitChangeView? change, bool draw)
+    private float FitChangeBlock(float x, float y, float w, PartKey part, FitReport report, FitView fit, bool draw)
     {
+        var change = fit.Change;
         var lh = _c.LineHeight(Theme.Caption);
         float Text(float yy, string text, bool strong)
         {
@@ -493,8 +495,16 @@ public sealed partial class WindowFace
         if (change is null)
         {
             var fixable = report.Problems.Any(p => p.Kind is FitProblemKind.BodyShowsThrough or FitProblemKind.SeamGap);
-            if (fixable && Buttons(ref y, new[] { ("fit-fix", Loc.T("Fix automatically"), ButtonKind.Outline, true) }) == 0)
+            var tools   = new List<(string, string, ButtonKind, bool)>();
+            if (fixable)
+                tools.Add(("fit-fix", Loc.T("Fix automatically"), ButtonKind.Outline, true));
+            if (fit.Blender is null)
+                tools.Add(("fit-blender", Loc.T("Open in Blender"), ButtonKind.Outline, true));
+            var tool = Buttons(ref y, tools);
+            if (tool >= 0 && tools[tool].Item1 == "fit-fix")
                 _s.FixFit(part);
+            else if (tool >= 0)
+                _s.OpenInBlender(part);
 
             if (report.Sources.Count > 0)
             {
@@ -511,7 +521,12 @@ public sealed partial class WindowFace
 
         if (change.Working)
         {
-            y = Text(y, change.Kind == FitChangeKind.Port ? Loc.F("Porting it from {0}…", change.From) : Loc.T("Working out the fix…"), false);
+            y = Text(y, change.Kind switch
+        {
+            FitChangeKind.Port    => Loc.F("Porting it from {0}…", change.From),
+            FitChangeKind.Blender => Loc.T("Reading what came back from Blender…"),
+            _                     => Loc.T("Working out the fix…"),
+        }, false);
             if (Buttons(ref y, new[] { ("fit-change-stop", Loc.T("Stop"), ButtonKind.Quiet, true) }) == 0)
                 _s.DropFitChange(part);
             return y;
@@ -527,8 +542,17 @@ public sealed partial class WindowFace
             return y;
         }
 
-        var head = result.Kind == FitChangeKind.Port ? Loc.F("Ported from {0}.", change.From) : Loc.T("Fixed automatically.");
+        var head = result.Kind switch
+        {
+            FitChangeKind.Port    => Loc.F("Ported from {0}.", change.From),
+            FitChangeKind.Blender => Loc.T("Back from Blender."),
+            _                     => Loc.T("Fixed automatically."),
+        };
         y = Text(y, head + " " + Loc.F("{0} points moved, at most {1} mm.", result.Moved, MathF.Round(result.MostMm, 1)), true);
+        if (result.Dropped > 0)
+            y = Text(y, Loc.F("{0} faces deleted.", result.Dropped), false);
+        if (result.Added > 0)
+            y = Text(y, Loc.F("{0} new faces made in Blender are left out: only moved points and deleted faces come back for now.", result.Added), true);
         var after = result.After;
         if (!after.Checked)
             y = Text(y, Loc.T(after.Problem), false);
@@ -554,6 +578,35 @@ public sealed partial class WindowFace
         }
 
         return y;
+    }
+
+    /// <summary> The piece open in Blender: being opened, waiting for it to come back, or why it could not be opened. </summary>
+    private float FitBlenderBlock(float x, float y, float w, PartKey part, FitView fit, bool draw)
+    {
+        if (fit.Blender is not { } blender)
+            return y;
+        var lh = _c.LineHeight(Theme.Caption);
+        var text = blender.Opening
+            ? Loc.T("Opening Blender…")
+            : blender.Problem.Length > 0
+                ? blender.Problem
+                : Loc.T("Open in Blender. Change the piece there, then press “Send back to Mod Closet” in the Mod Closet tab of Blender's sidebar (N). Your body is there to see, it is not sent back.");
+        foreach (var line in Painter.Wrap(_c, text, w, Theme.Caption))
+        {
+            if (draw)
+                Painter.TextIn(_c, new Rect(x, y, w, lh), line, Theme.Caption, blender.Problem.Length > 0 ? Theme.Text : Theme.Muted);
+            y += lh + P(2);
+        }
+
+        if (blender.Opening)
+            return y;
+        var label = blender.Problem.Length > 0 ? Loc.T("OK") : Loc.T("Stop waiting for Blender");
+        var bw    = MathF.Min(w, Painter.ButtonWidth(_c, label, Theme.Body, P(12)));
+        var box   = new Rect(x, y + P(4), bw, P(30));
+        Stats.Places["fit-blender-close"] = box;
+        if (draw && Painter.Button(_ui, "fit-blender-close", box, label, ButtonKind.Quiet).Clicked)
+            _s.CloseBlender(part);
+        return y + P(40);
     }
 
     /// <summary> One problem as a line: what, where, how much. </summary>

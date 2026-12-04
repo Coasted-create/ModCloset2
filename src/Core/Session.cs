@@ -484,6 +484,12 @@ public interface IClosetSession
 
     /// <summary> Forgets the worked-out change. </summary>
     void DropFitChange(PartKey part) { }
+
+    /// <summary> Opens the piece in Blender, with the body beside it; what comes back shows as a change (<see cref="FitView.Change"/>). </summary>
+    void OpenInBlender(PartKey part) { }
+
+    /// <summary> Stops waiting for the piece to come back from Blender (Blender itself stays open). </summary>
+    void CloseBlender(PartKey part) { }
     void Rescan();
 
     /// <summary> Writes the census file (what the mods contain, for tuning the detection) and reports where it is in Status. </summary>

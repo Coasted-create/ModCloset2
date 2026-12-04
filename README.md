@@ -44,6 +44,10 @@ lets you try one on with a click, and keeps it only when you say so.
   through and pulls seams onto the body; or port it from the body it was made for (each size of your installed body
   mods, such as Rue S, M or L) to the body you wear. You see how it fits after the change before anything is written,
   and "Save as a new mod" saves it beside the original, which stays as it is.
+- **Open in Blender.** The same panel opens the piece in Blender with your body beside it (Blender is found where it
+  is usually installed, or set with `/closet2 blender <path of blender.exe>`). Move points or delete faces there, press
+  "Send back to Mod Closet" in the Mod Closet tab of Blender's sidebar, and the panel shows how it fits now, ready to
+  save as a new mod. New faces made in Blender are not brought back yet.
 - **Make it its own mod.** Copy one piece out of a big mod into a new mod of its own. The mod it comes from is not
   changed.
 - **Only things to wear.** Animations, effects, sounds and other files that are nothing to wear are hidden; a switch in

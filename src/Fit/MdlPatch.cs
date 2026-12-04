@@ -22,6 +22,13 @@ public static class MdlPatch
     /// a position type it cannot write.
     /// </summary>
     public static byte[] Move(byte[] mdl, Func<Vector3, Vector3> move, Func<Vector3, Vector3, Vector3>? turn = null)
+        => Move(mdl, (_, _, _, p) => move(p), turn);
+
+    /// <summary>
+    /// As above, with the vertex known: <paramref name="move"/>(level of detail, mesh of the file, vertex of the mesh,
+    /// position).
+    /// </summary>
+    public static byte[] Move(byte[] mdl, Func<int, int, int, Vector3, Vector3> move, Func<Vector3, Vector3, Vector3>? turn = null)
     {
         MdlReader.Read(mdl, out var layout);
         var copy = (byte[])mdl.Clone();
@@ -41,7 +48,7 @@ public static class MdlPatch
                 {
                     var at = (long)layout.VertexOffset[lod] + mesh.Offsets[pe.Stream] + (long)v * mesh.Strides[pe.Stream] + pe.Offset;
                     var p  = ReadVector(mdl, at, pe.Type);
-                    var q  = move(p);
+                    var q  = move(lod, mi, v, p);
                     if (!float.IsFinite(q.X) || !float.IsFinite(q.Y) || !float.IsFinite(q.Z))
                         q = p;
                     WriteVector(copy, at, pe.Type, q);
@@ -81,6 +88,32 @@ public static class MdlPatch
                 W(copy, at + 20, nMax.Y);
                 W(copy, at + 24, nMax.Z);
             }
+
+        return copy;
+    }
+
+    /// <summary>
+    /// A copy of <paramref name="mdl"/> without some triangles of the first level of detail (mesh of the file, triangle
+    /// of the mesh): each is made a triangle of no size (its three corners the same vertex), so no buffer changes size.
+    /// </summary>
+    public static byte[] DropTriangles(byte[] mdl, IEnumerable<(int Mesh, int Triangle)> drop)
+    {
+        MdlReader.Read(mdl, out var layout);
+        var copy = (byte[])mdl.Clone();
+        foreach (var (mesh, tri) in drop)
+        {
+            if (mesh < 0 || mesh >= layout.MeshIndices.Count)
+                continue;
+            var (start, count) = layout.MeshIndices[mesh];
+            if (tri < 0 || (tri + 1) * 3L > count)
+                continue;
+            var at = (long)layout.IndexOffset[0] + (start + tri * 3L) * 2;
+            if (at < 0 || at + 6 > copy.Length)
+                throw new InvalidDataException("The model file is cut off.");
+            var first = BinaryPrimitives.ReadUInt16LittleEndian(copy.AsSpan((int)at));
+            BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan((int)at + 2), first);
+            BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan((int)at + 4), first);
+        }
 
         return copy;
     }

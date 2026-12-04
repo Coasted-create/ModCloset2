@@ -16,6 +16,9 @@ public sealed class MeshData
     public int Influences;
     public int MaterialIndex;
 
+    /// <summary> Which mesh of the file this is (an index into the file's mesh table, all levels of detail). </summary>
+    public int Source;
+
     /// <summary>
     /// Parts of the mesh that attributes switch on and off: (first index into <see cref="Indices"/>, index count, bits of
     /// the model's attributes the part needs). Empty: the mesh is one part that always shows.
@@ -103,6 +106,10 @@ public static class MdlReader
 
         /// <summary> Byte offset of the first of the header's bounding boxes (min xyzw, max xyzw), and how many follow (each 32 bytes). </summary>
         public int BoundingBoxes;
+
+        /// <summary> Where each level of detail's indices start, and per mesh its first index and index count. </summary>
+        public uint[] IndexOffset = new uint[3];
+        public List<(uint Start, uint Count)> MeshIndices = new();
     }
 
     public static ModelData Read(byte[] b, out Layout layout)
@@ -132,6 +139,7 @@ public static class MdlReader
             throw new InvalidDataException("Bad LOD count.");
         layout.LodCount     = lodCount;
         layout.VertexOffset = vertexOffset;
+        layout.IndexOffset  = indexOffset;
 
         var dataOffset = (long)HeaderSize + runtime + stack;
         if (dataOffset > b.Length)
@@ -247,6 +255,7 @@ public static class MdlReader
             for (var k = 0; k < 3; ++k) me.Strides[k] = r.U8();
             r.U8(); // stream count
             meshes.Add(me);
+            layout.MeshIndices.Add((me.StartIndex, me.IndexCount));
             if (i < declarations.Count)
             {
                 var decl = declarations[i];
@@ -334,6 +343,7 @@ public static class MdlReader
         for (var mi = lod0MeshIndex; mi < lod0MeshIndex + lod0MeshCount && mi < meshes.Count; ++mi)
             if (mi < declarations.Count && Decode(b, m, meshes[mi], declarations[mi], boneTables, vBase, iBase) is { } mesh)
             {
+                mesh.Source = mi;
                 // Sub-mesh index offsets count from the start of the LOD's index buffer, not the mesh.
                 var me = meshes[mi];
                 for (var k = 0; k < me.SubMeshCount && me.SubMeshIndex + k < subMeshes.Count; ++k)
