@@ -124,6 +124,9 @@ public enum FitChangeKind : byte
 
     /// <summary> Small holes over gaps closed with new triangles (phase 6). </summary>
     Fill,
+
+    /// <summary> All that can be done at once: ported (when a body to port from is given), fixed, holes filled. </summary>
+    Auto,
 }
 
 /// <summary> A changed model of a piece, not yet written anywhere, and how it fits after the change. </summary>
@@ -234,3 +237,23 @@ public sealed record FitBlenderView(bool Opening, string Problem);
 
 /// <summary> A copy of a piece saved with a changed fit. <paramref name="Part"/>: its piece in the library (null when it is gone). </summary>
 public sealed record FitHistoryEntry(string Name, FitChangeKind Kind, string From, DateTime MadeUtc, PartKey? Part);
+
+/// <summary> How a checked piece fits, for a mark on its card. </summary>
+public enum FitBadge : byte
+{
+    /// <summary> Not checked (or it cannot be). </summary>
+    None,
+    Fits,
+
+    /// <summary> Small problems: a little clipping, a seam a little off. </summary>
+    Minor,
+
+    /// <summary> Made for another body, holes, or clearly clipping. </summary>
+    Broken,
+}
+
+/// <summary> "Make this look work" (or a batch port): how far it is, and a line per piece. </summary>
+public sealed record FitLookView(bool Done, bool PortOnly, int At, int Of, IReadOnlyList<FitLookLine> Lines);
+
+/// <summary> What was done to one piece; <paramref name="HandWork"/>: it still needs fixing by hand. </summary>
+public sealed record FitLookLine(string Piece, string Text, bool HandWork);

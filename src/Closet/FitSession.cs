@@ -53,13 +53,20 @@ public sealed partial class ClosetSession
         if (_fitRunning is { } run && run.Key == part && run.Stamp == stamp)
             return new FitView(FitState.Checking, null);
 
-        // a new ask: the one running for another piece (or other options) is no longer wanted
+        // a new ask: the one running for another piece (or other options) is no longer wanted (a queued one waits again)
+        if (_fitRunning is { } other && _fitQueued.Contains(other.Key))
+            _fitQueue.Insert(0, other.Key);
         _fitRunning?.Stop.Cancel();
+        StartCheck(checker, part, folder, options, stamp);
+        return new FitView(FitState.Checking, null);
+    }
+
+    private void StartCheck(IFitChecker checker, PartKey part, string folder, IReadOnlyDictionary<string, List<string>> options, string stamp)
+    {
         var stop = new CancellationTokenSource();
         var ask  = FitAskOf(part, folder, options);
         var task = Task.Run(() => checker.Check(ask, stop.Token), stop.Token);
         _fitRunning = (part, stamp, task, stop);
-        return new FitView(FitState.Checking, null);
     }
 
     /// <summary> Forgets what is known about a piece, so the panel checks it again. </summary>
@@ -110,6 +117,8 @@ public sealed partial class ClosetSession
             _fits[run.Key] = (run.Stamp, report);
             if (report.Checked)
                 _fitBodyName = report.BodyMod;
+            _badges[run.Key] = BadgeOf(report);
+            _fitQueued.Remove(run.Key);
             if (report.Detail.Length > 0)
                 _log?.Invoke($"fit check of {run.Key}: {report.Problem} {report.Detail}");
             if (_fits.Count > 200)
@@ -254,11 +263,16 @@ public sealed partial class ClosetSession
     }
 
     /// <summary> The new mod of a fit change was written (or not): the change is done with when it was, and noted. </summary>
+    /// <summary> How each piece saved last fits after its change (for the report of "Make this look work"). </summary>
+    private readonly Dictionary<PartKey, FitReport> _fitChangeAfter = new();
+
     private void FitSaved(FitChangeJob job, string? folder)
     {
         job.Saving = false;
         if (folder is not null)
         {
+            if (job.Result?.After is { } after)
+                _fitChangeAfter[job.Key] = after;
             NoteFitSave(job.Key, folder, job.Result?.Kind.ToString() ?? string.Empty, job.From);
             if (ReferenceEquals(_fitChange, job))
             {

@@ -441,6 +441,7 @@ public sealed partial class WindowFace
             y = FitPoseBlock(x, y, w, part, fit, draw);
             y = FitHistoryBlock(x, y, w, fit, draw);
             y = FitStrictnessRow(x, y + P(4), w, fit, draw);
+            y = FitManyBlock(x, y + P(4), w, draw);
             y = FitBlenderBlock(x, y, w, part, fit, draw);
         }
 
@@ -590,6 +591,77 @@ public sealed partial class WindowFace
         }
 
         return y;
+    }
+
+    /// <summary>
+    /// Many pieces at once: check the whole shelf or what you wear (cards get marks), and "Make this look work" or a port
+    /// of everything you wear, with its report.
+    /// </summary>
+    private float FitManyBlock(float x, float y, float w, bool draw)
+    {
+        var lh = _c.LineHeight(Theme.Caption);
+        float Text(float yy, string text, Colr colour)
+        {
+            foreach (var line in Painter.Wrap(_c, text, w, Theme.Caption))
+            {
+                if (draw)
+                    Painter.TextIn(_c, new Rect(x, yy, w, lh), line, Theme.Caption, colour);
+                yy += lh + P(2);
+            }
+
+            return yy;
+        }
+
+        if (_s.FitQueueProgress is { } q)
+            y = Text(y, Loc.F("Checking {0} of {1} pieces…", q.Done + 1, q.Of), Theme.Muted);
+
+        if (_s.FitLook is { } look)
+        {
+            y = Text(y + P(4), look.Done
+                ? look.PortOnly ? Loc.T("Ported what you wear:") : Loc.T("Made the look work:")
+                : Loc.F("Working on piece {0} of {1}…", Math.Min(look.At + 1, look.Of), look.Of), Theme.Text);
+            foreach (var l in look.Lines)
+                y = Text(y, l.Piece.Length > 0 ? Loc.F("{0}: {1}", l.Piece, l.Text) : l.Text, l.HandWork ? Theme.Gold : Theme.Muted);
+            var label = look.Done ? Loc.T("Close the report") : Loc.T("Stop");
+            var bw    = Painter.ButtonWidth(_c, label, Theme.Body, P(12));
+            var box   = new Rect(x, y + P(4), bw, P(30));
+            Stats.Places["fit-look-close"] = box;
+            if (draw && Painter.Button(_ui, "fit-look-close", box, label, ButtonKind.Quiet).Clicked)
+            {
+                if (look.Done)
+                    _s.CloseFitLook();
+                else
+                    _s.StopFitLook();
+            }
+
+            return y + P(40);
+        }
+
+        var buttons = new[]
+        {
+            ("fit-all-shelf", Loc.T("Check this shelf"), (Action)(() => _s.CheckFitOfAll(_s.Selected))),
+            ("fit-all-worn", Loc.T("Check what you wear"), () => _s.CheckFitOfAll(string.Empty)),
+            ("fit-look-work", Loc.T("Make this look work"), () => _s.MakeLookWork(false)),
+            ("fit-look-port", Loc.T("Port what you wear"), () => _s.MakeLookWork(true)),
+        };
+        var bx = x;
+        foreach (var (id, label, act) in buttons)
+        {
+            var bw = MathF.Min(w, Painter.ButtonWidth(_c, label, Theme.Small, P(8)));
+            if (bx > x && bx + bw > x + w)
+            {
+                bx =  x;
+                y  += P(32);
+            }
+
+            var box = new Rect(bx, y, bw, P(26));
+            Stats.Places[id] = box;
+            if (draw && Painter.Button(_ui, id, box, label, ButtonKind.Quiet, true, Theme.Small).Clicked)
+                act();
+            bx += bw + P(4);
+        }
+
+        return y + P(32);
     }
 
     /// <summary> How strict the check is for the body you wear: three small choices on one line. </summary>

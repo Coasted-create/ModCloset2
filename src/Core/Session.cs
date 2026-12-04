@@ -509,6 +509,28 @@ public interface IClosetSession
     /// saves it. For the new look's clothes step.
     /// </summary>
     void PortToMyBody(PartKey part) { }
+
+    /// <summary> How a piece fits, from its last check (None when it has not been checked). For a mark on its card. </summary>
+    FitBadge FitBadgeOf(PartKey part) => FitBadge.None;
+
+    /// <summary> Checks every piece of a shelf, or everything worn now (""), in the background; cards get their marks. </summary>
+    void CheckFitOfAll(string piece) { }
+
+    /// <summary> How far checking many pieces is: (done, of), or null when nothing is queued. </summary>
+    (int Done, int Of)? FitQueueProgress => null;
+
+    /// <summary>
+    /// "Make this look work": every piece worn that does not fit is ported (from the body it names), fixed and filled,
+    /// saved as a new mod beside its original and put on. <paramref name="portOnly"/>: only port them.
+    /// </summary>
+    void MakeLookWork(bool portOnly) { }
+
+    /// <summary> Where "Make this look work" stands (null: not running and nothing to show). </summary>
+    FitLookView? FitLook => null;
+
+    /// <summary> Stops "Make this look work" after the piece it is on; closes its report when done. </summary>
+    void StopFitLook() { }
+    void CloseFitLook() { }
     void Rescan();
 
     /// <summary> Writes the census file (what the mods contain, for tuning the detection) and reports where it is in Status. </summary>

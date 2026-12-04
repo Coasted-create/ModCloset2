@@ -233,7 +233,7 @@ public sealed class FitChecker : IFitChecker
         var piece  = FitMesh.From(l.Model, l.Race);
         var others = FitMesh.From(l.Others, l.Race);
         var moves  = new Vector3[piece.Positions.Length];
-        if (kind == FitChangeKind.Port)
+        if (kind == FitChangeKind.Port || kind == FitChangeKind.Auto && from is not null)
         {
             if (from is null)
                 return FitChange.Refused("Pick the body the piece is made for.");
@@ -276,11 +276,38 @@ public sealed class FitChecker : IFitChecker
                     ++count;
             }
 
-        if (count == 0)
-            return FitChange.Refused(kind == FitChangeKind.Fix ? "Nothing to fix automatically here." : "Porting changes nothing here.");
+        // all of it: the holes over gaps closed too, on the moved piece
+        int holes = 0, filled = 0;
+        if (kind == FitChangeKind.Auto)
+        {
+            var gaps = Scan(l, moved, watch, stop).Problems.Where(p => p.Kind == FitProblemKind.Gap).SelectMany(p => p.Where).ToList();
+            if (gaps.Count > 0)
+            {
+                var body  = FitMesh.From(l.Own.Concat(l.Others).ToList(), l.Race).Positions;
+                var fills = HoleFill.Find(moved, gaps, body, out holes);
+                if (fills.Count > 0)
+                {
+                    bytes  = MdlPatch.AddTriangles(bytes, fills);
+                    filled = fills.Sum(f => f.Value.Length / 3);
+                    moved  = MdlReader.TryRead(bytes, out why);
+                    if (moved is null)
+                        return FitChange.Refused("The piece's model cannot be changed.", why);
+                }
+            }
+        }
+
+        if (count == 0 && filled == 0)
+            return FitChange.Refused(kind switch
+            {
+                FitChangeKind.Fix  => "Nothing to fix automatically here.",
+                FitChangeKind.Auto => "Nothing to change here.",
+                _                  => "Porting changes nothing here.",
+            });
 
         return new FitChange
         {
+            Holes  = holes,
+            Filled = filled,
             Kind   = kind,
             From   = from?.Label ?? string.Empty,
             Local  = l.Local,

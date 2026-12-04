@@ -717,7 +717,24 @@ public sealed partial class WindowFace
             OptionsMark(card, new Rect(leftX, pic.Bottom - P(8) - P(20), optionsW, P(20)));
         var slotNamed = card.SlotName.Length > 0 && SlotMark(card, pic, mark.Length > 0 ? Painter.MarkWidth(_c, mark, _u) : 0);
 
-        var nameBox = new Rect(r.X + P(10), pic.Bottom, r.W - P(20), g.NameH);
+        // how it fits the body you wear, when it was checked: a dot at the right of the name
+        var badge = _s.FitBadgeOf(card.Key);
+        var nameBox = new Rect(r.X + P(10), pic.Bottom, r.W - P(20) - (badge != FitBadge.None ? P(14) : 0), g.NameH);
+        if (badge != FitBadge.None)
+        {
+            var colour = badge switch { FitBadge.Fits => Theme.Good, FitBadge.Minor => Theme.Gold, _ => Theme.Accent };
+            var centre = new Vector2(r.Right - P(14), pic.Bottom + g.NameH / 2);
+            _c.FillCircle(centre, P(5), colour);
+            if (badge == FitBadge.Broken)
+                _c.StrokeCircle(centre, P(7), colour, Math.Max(1, _u));
+            var tipText = badge switch
+            {
+                FitBadge.Fits  => Loc.T("Fits your body"),
+                FitBadge.Minor => Loc.T("Small fit problems on your body"),
+                _              => Loc.T("Does not fit your body well"),
+            };
+            _ui.Tip("fit-badge/" + card.Key, new Rect(centre.X - P(8), centre.Y - P(8), P(16), P(16)), tipText);
+        }
         string fitted;
         // what tells cards of one mod apart ("Jacket", "Wrist slot"; on Everything else the kind), on every shelf
         // (a ring with files for one ring slot only says so when nothing else is said)
