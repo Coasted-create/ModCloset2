@@ -84,7 +84,10 @@ public sealed partial class WindowFace
             // the panel beside the closet is about a shelf: none here
             if (_panelOpen)
                 ClosePanel();
-            NewLookSummary(new Rect(x, y2, w, bar.Y - P(14) - y2), walk);
+            if (here.Id == NewLookSteps.Basics)
+                NewLookBasics(new Rect(x, y2, w, bar.Y - P(14) - y2), walk);
+            else
+                NewLookSummary(new Rect(x, y2, w, bar.Y - P(14) - y2), walk);
         }
         else
         {
@@ -179,7 +182,7 @@ public sealed partial class WindowFace
 
             var tx = thumb.Right + P(10);
             var tw = row.Right - P(8) - tx - (s.Changed ? P(14) : 0);
-            var chosen = s.Empty ? Loc.T("No mods for this yet") : s.Chosen.Length > 0 ? s.Chosen : s.Shelves.Count > 0 ? Loc.T("As it is") : string.Empty;
+            var chosen = s.Empty ? s.Id == NewLookSteps.Basics ? Loc.T("Needs Glamourer") : Loc.T("No mods for this yet") : s.Chosen.Length > 0 ? s.Chosen : s.Shelves.Count > 0 ? Loc.T("As it is") : string.Empty;
             if (chosen.Length > 0)
             {
                 var nameH = _c.LineHeight(Theme.BodyMedium);
@@ -197,7 +200,7 @@ public sealed partial class WindowFace
             if (s.Changed)
                 _c.FillCircle(new Vector2(row.Right - P(12), row.Center.Y), P(3.5f), Theme.Accent);
             if (s.Empty)
-                _ui.Tip(id, row, Loc.T("None of your mods belongs here yet."));
+                _ui.Tip(id, row, s.Id == NewLookSteps.Basics ? walk.BasicsProblem : Loc.T("None of your mods belongs here yet."));
             else if (s.Chosen.Length > 0)
                 _ui.Tip(id, row, Loc.F("{0}: {1}", s.Name, s.Chosen));
             if (resp.Clicked && i != at)
@@ -376,6 +379,193 @@ public sealed partial class WindowFace
         _c.PopRotation();
         if (enabled)
             _ui.Tip(id, box, up ? Loc.T("Move up: it then wins over the one it passes") : Loc.T("Move down"));
+    }
+
+    // ---- Basics: the character's own numbers and colours ----
+
+    private float _basicsHeight;
+
+    /// <summary>
+    /// The Basics: gender and clan as chips, the face and the body as rows to step through (the values the game's own
+    /// character maker offers) or to set from 0 to 100, and the colours of skin, hair, eyes and lips as swatches with the
+    /// closet's picker. Every change shows on the character at once.
+    /// </summary>
+    private void NewLookBasics(Rect r, INewLook walk)
+    {
+        Stats.Places["new-look-basics"] = r;
+        var groups = walk.Basics;
+        if (groups.Count == 0)
+        {
+            Message(r, Loc.T("The basics cannot be changed right now."), walk.BasicsProblem, Icons.Nothing, Theme.Muted);
+            return;
+        }
+
+        var busy    = walk.BasicsBusy || _s.Trying.Busy;
+        var scroll  = _ui.Scroll("new-look-basics", r, _basicsHeight, P(96));
+        var nameW   = P(96);
+        var y       = r.Y - scroll;
+        _ui.PushClip(r);
+        foreach (var group in groups)
+        {
+            Painter.TextIn(_c, new Rect(r.X, y, r.W, P(20)), group.Name, Theme.Label, Theme.Muted);
+            y += P(20) + P(6);
+            // chips rows take the whole width; the others go two to a line
+            foreach (var row in group.Rows.Where(g => g.Kind == BasicsKind.Chips))
+                y = BasicsChips(new Rect(r.X, y, r.W, P(30)), walk, row, nameW, busy) + P(8);
+            var rest = group.Rows.Where(g => g.Kind != BasicsKind.Chips).ToList();
+            var colW = (r.W - P(24)) / 2;
+            for (var i = 0; i < rest.Count; ++i)
+            {
+                var cell = new Rect(r.X + (i % 2) * (colW + P(24)), y + (i / 2) * P(42), colW, P(36));
+                if (rest[i].Kind == BasicsKind.Percent)
+                    BasicsPercent(cell, walk, rest[i], nameW, busy);
+                else
+                    BasicsSteps(cell, walk, rest[i], nameW, busy);
+            }
+
+            y += (rest.Count + 1) / 2 * P(42) + P(10);
+        }
+
+        var colours = walk.BasicsColours;
+        if (colours.Count > 0)
+        {
+            Painter.TextIn(_c, new Rect(r.X, y, r.W, P(20)), Loc.T("Colours"), Theme.Label, Theme.Muted);
+            y += P(20) + P(6);
+            var x = r.X;
+            foreach (var c in colours)
+            {
+                var w = P(8) + P(22) + P(8) + _c.Measure(c.Name, Theme.Caption).X + P(14);
+                if (x > r.X && x + w > r.Right)
+                {
+                    x  = r.X;
+                    y += P(40);
+                }
+
+                BasicsSwatch(new Rect(x, y, w, P(34)), c, busy);
+                x += w + P(8);
+            }
+
+            y += P(40);
+        }
+
+        _ui.PopClip();
+        _basicsHeight = y + scroll - r.Y;
+        _ui.ScrollBar("new-look-basics", new Rect(r.X, r.Y, r.W + P(18), r.H), _basicsHeight, 6);
+    }
+
+    /// <summary> A dot beside a row's name: it is not what the character had. </summary>
+    private void BasicsName(Rect r, BasicsRow row, float nameW)
+    {
+        var name = Painter.Fit(_c, row.Name, nameW - (row.Changed ? P(12) : 0), Theme.Caption);
+        var w    = Painter.TextIn(_c, new Rect(r.X, r.Y, nameW, r.H), name, Theme.Caption, Theme.Text);
+        if (row.Changed)
+            _c.FillCircle(new Vector2(r.X + w + P(7), r.Center.Y), P(3), Theme.Accent);
+    }
+
+    /// <returns> The bottom of the row (the chips go on more lines when one is too short). </returns>
+    private float BasicsChips(Rect r, INewLook walk, BasicsRow row, float nameW, bool busy)
+    {
+        BasicsName(r, row, nameW);
+        var left = r.X + nameW + P(8);
+        var x    = left;
+        var y    = r.Y;
+        foreach (var option in row.Options)
+        {
+            var w = P(14) + _c.Measure(option.Name, Theme.Caption).X + P(14);
+            if (x > left && x + w > r.Right)
+            {
+                x  = left;
+                y += r.H + P(6);
+            }
+
+            var box    = new Rect(x, y, w, r.H);
+            var id     = "new-look-basic/" + row.Key + "/" + option.Value;
+            Stats.Places[id] = box;
+            var picked = option.Value == row.Value;
+            var resp   = _ui.Interact(id, box, !picked && !busy);
+            _c.FillRect(box, picked ? Theme.Picked : resp.Hovered && !busy ? Theme.HoverWash : Colr.Transparent, box.H / 2);
+            if (!picked)
+                _c.StrokeRect(box, Theme.Edge, box.H / 2, Math.Max(1, _u));
+            Painter.TextIn(_c, box, option.Name, Theme.Caption, picked ? Theme.Accent : busy ? Theme.Muted : Theme.Text, 0.5f);
+            if (resp.Clicked && !picked && !busy)
+                walk.SetBasic(row.Key, option.Value);
+            x += w + P(6);
+        }
+
+        return y + r.H;
+    }
+
+    private void BasicsSteps(Rect r, INewLook walk, BasicsRow row, float nameW, bool busy)
+    {
+        var id = "new-look-basic/" + row.Key;
+        Stats.Places[id] = r;
+        BasicsName(r, row, nameW);
+        var box  = new Rect(r.X + nameW + P(8), r.Y, r.W - nameW - P(8), r.H);
+        _c.FillRect(box, Theme.Rail, P(9));
+        var less = new Rect(box.X + P(4), box.Center.Y - P(14), P(28), P(28));
+        var more = new Rect(box.Right - P(4) - P(28), less.Y, P(28), P(28));
+        var lr   = _ui.Interact(id + "/less", less, !busy);
+        var mr   = _ui.Interact(id + "/more", more, !busy);
+        foreach (var (rect, resp, turn) in new[] { (less, lr, 90f), (more, mr, -90f) })
+        {
+            if (resp.Hovered && !busy)
+                _c.FillRect(rect, Theme.Picked, P(8));
+            _c.PushRotation(turn, rect.Center);
+            Painter.Icon(_c, Icons.ChevronD, rect.Center, P(14), busy ? Theme.Muted.Fade(0.4f) : resp.Hovered ? Theme.Text : Theme.Muted, 2);
+            _c.PopRotation();
+        }
+
+        Painter.TextIn(_c, new Rect(less.Right, box.Y, more.X - less.Right, box.H), row.Text, Theme.BodyMedium, Theme.Text, 0.5f);
+        if (lr.Clicked && !busy)
+            walk.StepBasic(row.Key, -1);
+        else if (mr.Clicked && !busy)
+            walk.StepBasic(row.Key, 1);
+    }
+
+    private void BasicsPercent(Rect r, INewLook walk, BasicsRow row, float nameW, bool busy)
+    {
+        var id = "new-look-basic/" + row.Key;
+        Stats.Places[id] = r;
+        BasicsName(r, row, nameW);
+        var textW = P(52);
+        var track = new Rect(r.X + nameW + P(8), r.Center.Y - P(4), r.W - nameW - P(8) - textW, P(8));
+        var hit   = new Rect(track.X, r.Y, track.W, r.H);
+        var resp  = _ui.Interact(id + "/track", hit, !busy);
+        var part  = Math.Clamp(row.Value / 100f, 0, 1);
+        _c.FillRect(track, Theme.Rail, P(4));
+        if (part > 0)
+            _c.FillRect(track with { W = Math.Max(P(8), track.W * part) }, busy ? Theme.Muted : Theme.Accent, P(4));
+        var knob = new Vector2(track.X + track.W * part, track.Center.Y);
+        _c.FillCircle(knob, resp.Hovered && !busy ? P(8) : P(7), Theme.Text);
+        Painter.TextIn(_c, new Rect(track.Right + P(8), r.Y, textW - P(8), r.H), row.Text, Theme.Caption, Theme.Muted, 1);
+        _ui.Tip(id + "/track", hit, Loc.F("{0}: click where it should be", row.Name));
+        // a click sets it (one change on the character per click, not one per pixel of a drag)
+        if (resp.Clicked && !busy)
+            walk.SetBasic(row.Key, (int)MathF.Round(Math.Clamp((_ui.Mouse.X - track.X) / track.W, 0, 1) * 100));
+    }
+
+    private void BasicsSwatch(Rect box, BasicsColour c, bool busy)
+    {
+        var id = "new-look-colour/" + c.Key;
+        Stats.Places[id] = box;
+        var open = _ui.IsOpen(PopPicker) && _ui.PopupContext is PickTarget { Bar: { } bar } && bar == "basics:" + c.Key;
+        var resp = _ui.Interact(id, box, !busy);
+        _c.FillRect(box, open ? Theme.Picked : resp.Hovered && !busy ? Theme.HoverWash : Colr.Transparent, box.H / 2);
+        _c.StrokeRect(box, Theme.Edge, box.H / 2, Math.Max(1, _u));
+        var dot = new Vector2(box.X + P(8) + P(11), box.Center.Y);
+        Dot(dot, P(10), c.Rgb);
+        if (c.Changed)
+            _c.FillCircle(new Vector2(dot.X + P(9), dot.Y - P(9)), P(3), Theme.Accent);
+        Painter.TextIn(_c, new Rect(box.X + P(8) + P(22) + P(8), box.Y, box.W, box.H), c.Name, Theme.Caption, busy ? Theme.Muted : Theme.Text);
+        _ui.Tip(id, box, Loc.F("{0} · click to change it", c.Name));
+        if (resp.Clicked && !busy)
+        {
+            FinishColourDrag();
+            (_pickH, _pickS, _pickV) = ColourMath.ToHsv(c.Rgb);
+            _pickDrag = 0;
+            _pickSent = c.Rgb;
+            _ui.OpenPopup(PopPicker, new Vector2(dot.X, box.Bottom), new PickTarget("basics:" + c.Key, SheetColourArea, ColourRole.Own, box));
+        }
     }
 
     // ---- Finish: the whole look, line by line ----

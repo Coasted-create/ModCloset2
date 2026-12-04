@@ -10,6 +10,7 @@ namespace ModCloset2.Core;
 public static class NewLookSteps
 {
     public const string Basics = "basics";
+    public const string Hair   = "hair";
     public const string Body   = "body";
     public const string Skin   = "skin";
     public const string Sculpt = "sculpt";
@@ -95,6 +96,62 @@ public sealed class NewLookLine
     public bool Changed { get; init; }
 }
 
+/// <summary> How a row of the Basics is set. </summary>
+public enum BasicsKind : byte
+{
+    /// <summary> One of a few named choices, all shown (gender, clan). </summary>
+    Chips,
+
+    /// <summary> One of the values the game offers, stepped through (face, eyebrows, nose …). </summary>
+    Steps,
+
+    /// <summary> From 0 to 100 (height, bust …). </summary>
+    Percent,
+}
+
+/// <summary> One choice of a chips row. </summary>
+public sealed class BasicsOption
+{
+    public int Value { get; init; }
+    public string Name { get; init; } = string.Empty;
+}
+
+/// <summary> One of the character's own numbers, as the Basics step shows it. </summary>
+public sealed class BasicsRow
+{
+    /// <summary> Glamourer's customize key ("Gender", "Clan", "Face", "Height" …). </summary>
+    public string Key { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public BasicsKind Kind { get; init; }
+    public int Value { get; init; }
+
+    /// <summary> Steps: "3 of 6"; Percent: "50 %". </summary>
+    public string Text { get; init; } = string.Empty;
+
+    /// <summary> Chips: the choices. </summary>
+    public IReadOnlyList<BasicsOption> Options { get; init; } = Array.Empty<BasicsOption>();
+
+    /// <summary> It is not what the character had when the walk began. </summary>
+    public bool Changed { get; init; }
+}
+
+/// <summary> Rows of the Basics that belong together ("Who", "Face", "Body"). </summary>
+public sealed class BasicsGroup
+{
+    public string Name { get; init; } = string.Empty;
+    public IReadOnlyList<BasicsRow> Rows { get; init; } = Array.Empty<BasicsRow>();
+}
+
+/// <summary> One of the character's own colours (skin, hair, eyes, lips), as the Basics step shows it. </summary>
+public sealed class BasicsColour
+{
+    /// <summary> "skin", "hair", "highlights", "eyeLeft", "eyeRight", "lips". </summary>
+    public string Key { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public uint Rgb { get; init; }
+    public bool Changed { get; init; }
+}
+
 public interface INewLook
 {
     /// <summary> A new look is being made: the faces show the steps instead of the shelves. </summary>
@@ -143,6 +200,29 @@ public interface INewLook
 
     /// <summary> Something was picked: Finish has something to keep. </summary>
     bool HasChanges { get; }
+
+    // ---- the Basics: the character's own numbers and colours (through Glamourer) ----
+
+    /// <summary> Why the Basics cannot be changed (Glamourer is not running …), "" when they can. </summary>
+    string BasicsProblem { get; }
+
+    /// <summary> The character's numbers in groups; empty when they are not known. A new list whenever something changed. </summary>
+    IReadOnlyList<BasicsGroup> Basics { get; }
+
+    IReadOnlyList<BasicsColour> BasicsColours { get; }
+
+    /// <summary> A change is on its way to the character (what is tried on is taken off for a moment and put on again). </summary>
+    bool BasicsBusy { get; }
+
+    /// <summary>
+    /// Sets one number. A new gender or clan takes off everything picked so far (mods are made for one of them) and moves
+    /// what the new one does not offer (a face, a tail) to its first.
+    /// </summary>
+    void SetBasic(string key, int value);
+
+    /// <summary> The next or the one before (Steps, around the ends), or 5 more or less (Percent). </summary>
+    void StepBasic(string key, int direction);
+    void SetBasicColour(string key, uint rgb);
 
     /// <summary> The look's name (its design's): the closet's proposal until the user types one. </summary>
     string Name { get; set; }

@@ -141,7 +141,7 @@ public sealed partial class ClosetSession
             }
 
             var saved = new SavedNewLook { Name = plan.Name, Colours = new Dictionary<string, uint>(plan.Colours) };
-            var now   = Basics?.Now();
+            var now   = Basics?.Now()?.Numbers;
             // who the design is for: Glamourer reads a face or a hairstyle against the clan written beside it
             if (now is not null)
                 foreach (var key in new[] { "Race", "Gender", "Clan", "BodyType" })
@@ -205,6 +205,95 @@ public sealed partial class ClosetSession
             _log?.Invoke($"the new look's design could not be made: {ex}");
             SetStatus(Loc.T("Glamourer did not take the design."), true);
         }
+    }
+
+    // ---- the Basics on their way to the character ----
+
+    /// <summary> What becomes of the tries when the Basics change. </summary>
+    private enum TriesThen
+    {
+        /// <summary> Whoever asked ends the try themselves (Cancel, Put back). </summary>
+        Leave,
+
+        /// <summary> They come off for the change and go on again over it. </summary>
+        PutOnAgain,
+
+        /// <summary> They come off for good (a new gender or clan). </summary>
+        Drop,
+    }
+
+    private sealed class BasicsPut
+    {
+        public readonly Dictionary<string, int> Numbers = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, uint> Colours = new(StringComparer.Ordinal);
+        public List<TryEntry>? Held;
+        public DateTime Since;
+    }
+
+    private BasicsPut? _basicsPut;
+
+    /// <summary> How long a change of the Basics waits for the game to be done with the try before it gives up. </summary>
+    private static readonly TimeSpan BasicsWait = TimeSpan.FromSeconds(20);
+
+    /// <summary> A change of the Basics, put on by <see cref="TendBasics"/> as soon as nothing is tried on (later values win). </summary>
+    private void QueueBasics(IReadOnlyDictionary<string, int> numbers, IReadOnlyDictionary<string, uint> colours, TriesThen tries)
+    {
+        var put = _basicsPut ??= new BasicsPut { Since = _now() };
+        foreach (var (key, value) in numbers)
+            put.Numbers[key] = value;
+        foreach (var (key, value) in colours)
+            put.Colours[key] = value;
+        if (tries == TriesThen.Leave)
+        {
+            put.Held = null;
+            return;
+        }
+
+        if (tries == TriesThen.Drop)
+            put.Held = null;
+        else if (_tries.Count > 0)
+            put.Held ??= _tries.ToList();
+        if (_tries.Count > 0 || _wardrobe.Previewing)
+        {
+            EndColourTry(false);
+            _lookTry = null;
+            _tries.Clear();
+            _wardrobe.PutBack();
+        }
+    }
+
+    /// <summary> Once per frame: a waiting change of the Basics goes on when nothing is tried on any more; then the tries held for it go on again. </summary>
+    private void TendBasics()
+    {
+        if (_basicsPut is not { } put)
+            return;
+        var waiting = _wardrobe.Previewing || _wardrobe.Busy;
+        if (waiting && _now() - put.Since < BasicsWait)
+            return;
+        _basicsPut = null;
+        var ok = false;
+        if (!waiting)
+        {
+            try
+            {
+                ok = Basics?.Put(put.Numbers, put.Colours) ?? false;
+            }
+            catch (Exception ex)
+            {
+                _log?.Invoke($"the basics could not be put on: {ex}");
+            }
+        }
+
+        if (!ok)
+            SetStatus(Basics?.Problem is { Length: > 0 } why ? why : Loc.T("Glamourer did not take the change."), true);
+        if (put.Held is { Count: > 0 } held && _newLookWalk is { Active: true } && _tries.Count == 0)
+        {
+            _tries.AddRange(held.Where(t => _byKey.ContainsKey(t.Key)));
+            PreviewTries();
+            return;
+        }
+
+        Changed();
     }
 
     private int _designsLibrary = -1;
@@ -276,7 +365,8 @@ public sealed partial class ClosetSession
     {
         private static readonly (string Id, string Name, string Hint, string Icon, string[] Shelves)[] Plan =
         {
-            (NewLookSteps.Basics, "Basics", "Pick the hair. Gender, clan and face are the ones your character has now.", Pieces.Hair, new[] { Pieces.Hair }),
+            (NewLookSteps.Basics, "Basics", "Who the look is for. A new gender or clan takes off what you picked so far.", Pieces.Face, Array.Empty<string>()),
+            (NewLookSteps.Hair, "Hair", "Pick the hair.", Pieces.Hair, new[] { Pieces.Hair }),
             (NewLookSteps.Body, "Body", "Pick the body everything else is made for.", Pieces.Bodies, new[] { Pieces.Bodies }),
             (NewLookSteps.Skin, "Skin", "Pick one skin or several. The top one wins where two change the same place.", Pieces.Skin, new[] { Pieces.Skin }),
             (NewLookSteps.Sculpt, "Sculpt", "Pick the face.", Pieces.Face, new[] { Pieces.Face }),
@@ -302,9 +392,15 @@ public sealed partial class ClosetSession
                 return;
             s.Sync();
             // a try that is on is not part of the new look: the character as it was kept is where it starts
+            var wasTrying = s._tries.Count > 0 || s._colourTrying || s._wardrobe.Previewing;
             if (s._tries.Count > 0 || s._colourTrying)
                 s.PutBack();
             _before = (s._selected, s._search, s._bodyChip, s._raceChip);
+            // the Basics are read from the character as it is kept: after a try that was on has come off
+            _basicsKnown = false;
+            _readDue     = wasTrying ? s._now() : null;
+            if (!wasTrying)
+                ReadBasics();
             _name     = string.Empty;
             _named    = false;
             _noDesign = false;
@@ -320,7 +416,7 @@ public sealed partial class ClosetSession
         {
             if (!Active)
                 return;
-            End();
+            End(restore: true);
             s.PutBack();
             s.SetStatus(Loc.T("The new look was put back. Your character is as before."), false);
         }
@@ -332,8 +428,10 @@ public sealed partial class ClosetSession
             s.Sync();
             var any  = s._tries.Count > 0;
             var name = Name.Trim();
-            var plan = AsDesign ? new DesignPlan(name, DesignParts(), new Dictionary<string, int>(), new Dictionary<string, uint>()) : null;
-            End();
+            var numbers = ChangedNumbers().ToDictionary(k => k, k => _numNow[k]);
+            var colours = ChangedColours().ToDictionary(k => k, k => _colNow[k]);
+            var plan = AsDesign ? new DesignPlan(name, DesignParts(), numbers, colours) : null;
+            End(restore: false);
             if (any)
             {
                 // the design is made from what is on once the Keep has run (not at all when it failed)
@@ -347,7 +445,7 @@ public sealed partial class ClosetSession
             }
             else
             {
-                s.SetStatus(Loc.T("Nothing was changed."), false);
+                s.SetStatus(numbers.Count > 0 || colours.Count > 0 ? Loc.T("Your new basics stay on.") : Loc.T("Nothing was changed."), false);
             }
         }
 
@@ -407,9 +505,23 @@ public sealed partial class ClosetSession
             }
         }
 
+        private (int Version, string Name, bool Off, string Text)? _note;
+
         public string DesignNote
         {
             get
+            {
+                // made again only when something changed (it walks every mod for the count of those it turns off)
+                if (_note is { } n && n.Version == s._version && n.Name == Name && n.Off == _noDesign && DesignProblem.Length == 0)
+                    return n.Text;
+                var text = MakeDesignNote();
+                _note = (s._version, Name, _noDesign, text);
+                return text;
+            }
+        }
+
+        private string MakeDesignNote()
+        {
             {
                 if (DesignProblem is { Length: > 0 } problem)
                     return problem;
@@ -430,7 +542,7 @@ public sealed partial class ClosetSession
         }
 
         public bool CanFinish
-            => Active && Name.Trim().Length > 0 && (HasChanges || AsDesign && DesignParts().Count > 0);
+            => Active && !BasicsBusy && Name.Trim().Length > 0 && (HasChanges || AsDesign && DesignParts().Count > 0);
 
         /// <summary>
         /// The parts the design turns on, the lowest layer first: everything the look has on the body shelves (what was on
@@ -454,13 +566,25 @@ public sealed partial class ClosetSession
         public void Stopped()
         {
             if (Active)
-                End();
+                End(restore: true);
         }
 
-        /// <summary> The shelves show again, on the shelf and with the filters from before. </summary>
-        private void End()
+        /// <summary>
+        /// The shelves show again, on the shelf and with the filters from before.
+        /// <paramref name="restore"/>: the Basics go back to what the character had (a Finish leaves them on).
+        /// </summary>
+        private void End(bool restore)
         {
             Active = false;
+            if (restore && _basicsKnown)
+            {
+                var numbers = ChangedNumbers().ToDictionary(k => k, k => _numWas[k]);
+                var colours = ChangedColours().ToDictionary(k => k, k => _colWas[k]);
+                if (numbers.Count > 0 || colours.Count > 0 || s._basicsPut is not null)
+                    s.QueueBasics(numbers, colours, TriesThen.Leave);
+            }
+
+            _basicsKnown = false;
             if (_before is { } b)
             {
                 s._bodyChip = b.Body;
@@ -479,7 +603,7 @@ public sealed partial class ClosetSession
             => s.ShelfParts(shelf).Count > 0;
 
         private bool IsEmpty(int step)
-            => Plan[step].Shelves.Length > 0 && !Plan[step].Shelves.Any(HasMods);
+            => Plan[step].Id == NewLookSteps.Basics ? !_basicsKnown && _readDue is null : Plan[step].Shelves.Length > 0 && !Plan[step].Shelves.Any(HasMods);
 
         /// <summary> The first step from here (in this direction) that has something to pick; the last one is Finish. </summary>
         private int FirstOpen(int from, int direction)
@@ -629,6 +753,7 @@ public sealed partial class ClosetSession
             get
             {
                 s.Sync();
+                ReadDue();
                 var steps = new List<NewLookStep>(Plan.Length);
                 for (var i = 0; i < Plan.Length; ++i)
                 {
@@ -646,11 +771,12 @@ public sealed partial class ClosetSession
                         Stacks  = plan.Shelves.Any(Stacking),
                         EmptyShelves = empty is null ? Array.Empty<string>() : plan.Shelves.Where(sh => empty.Contains(sh) && HasMods(sh)).ToList(),
                         Empty   = IsEmpty(i),
-                        Chosen  = has.Count == 0 ? string.Empty
+                        Chosen  = plan.Id == NewLookSteps.Basics ? _basicsKnown ? Loc.F("{0}, {1}", ClanName(Num("Clan"), Num("Gender")), Num("Gender") == 1 ? Loc.T("female") : Loc.T("male")) : string.Empty
+                            : has.Count == 0 ? string.Empty
                             : has.Count == 1 ? has[0].Part.Name
                             : plan.Shelves.Any(Stacking) ? Loc.F("{0} layers", has.Count) : Loc.F("{0} things", has.Count),
                         Picture = has.Count > 0 ? s.PictureOf(has[0].Part) : null,
-                        Changed = plan.Shelves.Any(ChangedOn),
+                        Changed = plan.Id == NewLookSteps.Basics ? _basicsKnown && (ChangedNumbers().Any() || ChangedColours().Any()) : plan.Shelves.Any(ChangedOn),
                     });
                 }
 
@@ -720,8 +846,270 @@ public sealed partial class ClosetSession
             get
             {
                 s.Sync();
-                return s._tries.Count > 0;
+                return s._tries.Count > 0 || s._basicsPut is { Held.Count: > 0 } || _basicsKnown && (ChangedNumbers().Any() || ChangedColours().Any());
             }
+        }
+
+        // ---- the Basics: the character's own numbers and colours ----
+        //
+        // They go on through Glamourer, apart from the try: the wardrobe puts the character's own look back before every
+        // try and after the last, as it was when the first try began. So a change of the Basics is made while nothing is
+        // tried: what is tried comes off for a moment, the change goes on, and the tries go on again over it (the session's
+        // TendBasics). A new gender or clan drops the tries: mods are made for one of them.
+
+        private bool _basicsKnown;
+        private Dictionary<string, int> _numWas = new(), _numNow = new();
+        private Dictionary<string, uint> _colWas = new(), _colNow = new();
+
+        private static readonly string[] Clans =
+        {
+            "Midlander", "Highlander", "Wildwood", "Duskwight", "Plainsfolk", "Dunesfolk", "Seeker of the Sun", "Keeper of the Moon",
+            "Sea Wolf", "Hellsguard", "Raen", "Xaela", "Helions", "The Lost", "Rava", "Veena",
+        };
+
+        private static readonly (string Key, string Name)[] FaceRows =
+        {
+            ("Face", "Face"), ("Eyebrows", "Eyebrows"), ("EyeShape", "Eyes"), ("Nose", "Nose"), ("Jaw", "Jaw"), ("Mouth", "Mouth"),
+        };
+
+        private static readonly (string Key, string Name)[] BodyRows =
+        {
+            ("Height", "Height"), ("BustSize", "Bust"), ("MuscleMass", "Muscles"), ("TailShape", "Tail"),
+        };
+
+        private static readonly (string Key, string Name)[] ColourRows =
+        {
+            ("skin", "Skin"), ("hair", "Hair"), ("highlights", "Highlights"), ("eyeRight", "Right eye"), ("eyeLeft", "Left eye"), ("lips", "Lips"),
+        };
+
+        /// <summary> The Basics are still to be read (since when): a try was on when the walk began. </summary>
+        private DateTime? _readDue;
+
+        /// <summary> Reads the Basics that were put off, once the try has come off (or after a few seconds, whatever is on). </summary>
+        private void ReadDue()
+        {
+            if (_readDue is not { } since || !Active)
+                return;
+            if ((s._wardrobe.Previewing || s._wardrobe.Busy) && s._tries.Count == 0 && s._now() - since < TimeSpan.FromSeconds(5))
+                return;
+            ReadBasics();
+        }
+
+        private void ReadBasics()
+        {
+            _readDue     = null;
+            _basicsKnown = false;
+            _numWas = new Dictionary<string, int>();
+            _colWas = new Dictionary<string, uint>();
+            try
+            {
+                if (s.Basics is { Problem.Length: 0 } game && game.Now() is { } now && now.Numbers.ContainsKey("Clan") && now.Numbers.ContainsKey("Gender"))
+                {
+                    _numWas      = new Dictionary<string, int>(now.Numbers);
+                    _colWas      = new Dictionary<string, uint>(now.Colours);
+                    _basicsKnown = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                s._log?.Invoke($"the new look could not read the basics: {ex}");
+            }
+
+            _numNow = new Dictionary<string, int>(_numWas);
+            _colNow = new Dictionary<string, uint>(_colWas);
+        }
+
+        private IEnumerable<string> ChangedNumbers()
+            => _numNow.Where(kv => _numWas.TryGetValue(kv.Key, out var was) && was != kv.Value).Select(kv => kv.Key);
+
+        private IEnumerable<string> ChangedColours()
+            => _colNow.Where(kv => _colWas.TryGetValue(kv.Key, out var was) && was != kv.Value).Select(kv => kv.Key);
+
+        private int Num(string key)
+            => _numNow.GetValueOrDefault(key);
+
+        public string BasicsProblem
+        {
+            get
+            {
+                if (s.Basics is null)
+                    return Loc.T("The basics need Glamourer.");
+                if (s.Basics.Problem is { Length: > 0 } problem)
+                    return problem;
+                return _basicsKnown ? string.Empty : _readDue is not null ? Loc.T("One moment: what you were trying on comes off first.")
+                    : Loc.T("Glamourer did not say what your character looks like.");
+            }
+        }
+
+        public bool BasicsBusy
+            => s._basicsPut is not null;
+
+        /// <summary> What the game offers for the look's clan and gender; empty when it does not say. </summary>
+        private IReadOnlyList<BasicsMenu> Menus()
+        {
+            try
+            {
+                return s.Basics?.Menus(Num("Clan"), Num("Gender")) ?? Array.Empty<BasicsMenu>();
+            }
+            catch
+            {
+                return Array.Empty<BasicsMenu>();
+            }
+        }
+
+        public IReadOnlyList<BasicsGroup> Basics
+        {
+            get
+            {
+                if (!Active || !_basicsKnown)
+                    return Array.Empty<BasicsGroup>();
+                bool Changed(string key)
+                    => _numWas.TryGetValue(key, out var was) && was != Num(key);
+
+                var gender = Num("Gender");
+                var who = new List<BasicsRow>
+                {
+                    new()
+                    {
+                        Key = "Gender", Name = Loc.T("Gender"), Kind = BasicsKind.Chips, Value = gender, Changed = Changed("Gender"),
+                        Options = new[] { new BasicsOption { Value = 1, Name = Loc.T("Female") }, new BasicsOption { Value = 0, Name = Loc.T("Male") } },
+                    },
+                    new()
+                    {
+                        Key = "Clan", Name = Loc.T("Clan"), Kind = BasicsKind.Chips, Value = Num("Clan"), Changed = Changed("Clan"),
+                        Options = Enumerable.Range(1, 16).Select(c => new BasicsOption { Value = c, Name = ClanName(c, gender) }).ToList(),
+                    },
+                };
+
+                var menus = Menus();
+                BasicsRow? Row(string key, string name)
+                {
+                    if (!_numNow.TryGetValue(key, out var value))
+                        return null;
+                    var menu = menus.FirstOrDefault(m => m.Key == key);
+                    // the game's character maker has no such thing for this clan (a tail, a bust)
+                    if (menus.Count > 0 && menu is null)
+                        return null;
+                    var label = menu is { Label.Length: > 0 } ? menu.Label : Loc.T(name);
+                    if (menu?.Percent ?? key is "Height" or "BustSize" or "MuscleMass")
+                        return new BasicsRow { Key = key, Name = label, Kind = BasicsKind.Percent, Value = value, Text = Loc.F("{0} %", value), Changed = Changed(key) };
+                    if (menu is null && key == "TailShape")
+                        return null;
+                    var at = menu is null ? -1 : menu.Values.ToList().IndexOf(value);
+                    return new BasicsRow
+                    {
+                        Key = key, Name = label, Kind = BasicsKind.Steps, Value = value, Changed = Changed(key),
+                        Text = menu is null || at < 0 ? value.ToString() : Loc.F("{0} of {1}", at + 1, menu.Values.Count),
+                    };
+                }
+
+                var groups = new List<BasicsGroup> { new() { Name = Loc.T("Who"), Rows = who } };
+                var face   = FaceRows.Select(r => Row(r.Key, r.Name)).Where(r => r is not null).Select(r => r!).ToList();
+                if (face.Count > 0)
+                    groups.Add(new BasicsGroup { Name = Loc.T("Face"), Rows = face });
+                var body = BodyRows.Where(r => r.Key != "BustSize" || gender == 1).Select(r => Row(r.Key, r.Name)).Where(r => r is not null).Select(r => r!).ToList();
+                if (body.Count > 0)
+                    groups.Add(new BasicsGroup { Name = Loc.T("Body"), Rows = body });
+                return groups;
+            }
+        }
+
+        private string ClanName(int clan, int gender)
+        {
+            try
+            {
+                if (s.Basics?.ClanName(clan, gender) is { Length: > 0 } name)
+                    return name;
+            }
+            catch
+            {
+                // the closet's own name
+            }
+
+            return Loc.T(Clans[Math.Clamp(clan, 1, 16) - 1]);
+        }
+
+        public IReadOnlyList<BasicsColour> BasicsColours
+            => !Active || !_basicsKnown ? Array.Empty<BasicsColour>()
+                : ColourRows.Where(r => _colNow.ContainsKey(r.Key))
+                    .Select(r => new BasicsColour { Key = r.Key, Name = Loc.T(r.Name), Rgb = _colNow[r.Key], Changed = _colWas.TryGetValue(r.Key, out var was) && was != _colNow[r.Key] })
+                    .ToList();
+
+        private bool MayChange()
+        {
+            if (!Active || !_basicsKnown)
+                return false;
+            if (BasicsProblem is { Length: > 0 } problem)
+            {
+                s.SetStatus(problem, true);
+                return false;
+            }
+
+            return true;
+        }
+
+        public void SetBasic(string key, int value)
+        {
+            if (!MayChange() || !_numNow.TryGetValue(key, out var now) || now == value)
+                return;
+            s.Sync();
+            var put = new Dictionary<string, int> { [key] = value };
+            var who = key is "Gender" or "Clan";
+            if (key == "Clan")
+            {
+                if (value is < 1 or > 16)
+                    return;
+                // two clans to a race, in the game's order
+                put["Race"] = (value + 1) / 2;
+            }
+
+            foreach (var (k, v) in put)
+                _numNow[k] = v;
+            if (who)
+            {
+                // what the new clan or gender does not offer goes to its first (a face, a tail)
+                foreach (var menu in Menus().Where(m => !m.Percent && m.Values.Count > 0))
+                    if (_numNow.TryGetValue(menu.Key, out var have) && !menu.Values.Contains(have))
+                        put[menu.Key] = _numNow[menu.Key] = menu.Values[0];
+                if (s._tries.Count > 0 || s._basicsPut is { Held.Count: > 0 })
+                    s.SetStatus(Loc.T("What you had picked was taken off: mods are made for one gender and clan."), false);
+            }
+
+            s.QueueBasics(put, new Dictionary<string, uint>(), who ? TriesThen.Drop : TriesThen.PutOnAgain);
+            s.Changed();
+        }
+
+        public void StepBasic(string key, int direction)
+        {
+            if (!Active || !_basicsKnown || direction == 0 || !_numNow.TryGetValue(key, out var value))
+                return;
+            var menu = Menus().FirstOrDefault(m => m.Key == key);
+            if (menu?.Percent ?? key is "Height" or "BustSize" or "MuscleMass")
+            {
+                SetBasic(key, Math.Clamp(value + Math.Sign(direction) * 5, 0, 100));
+                return;
+            }
+
+            if (menu is null || menu.Values.Count == 0)
+            {
+                SetBasic(key, Math.Clamp(value + Math.Sign(direction), 0, 255));
+                return;
+            }
+
+            var at = menu.Values.ToList().IndexOf(value);
+            var to = at < 0 ? 0 : ((at + Math.Sign(direction)) % menu.Values.Count + menu.Values.Count) % menu.Values.Count;
+            SetBasic(key, menu.Values[to]);
+        }
+
+        public void SetBasicColour(string key, uint rgb)
+        {
+            rgb &= 0xFFFFFF;
+            if (!MayChange() || !_colNow.TryGetValue(key, out var now) || now == rgb)
+                return;
+            s.Sync();
+            _colNow[key] = rgb;
+            s.QueueBasics(new Dictionary<string, int>(), new Dictionary<string, uint> { [key] = rgb }, TriesThen.PutOnAgain);
+            s.Changed();
         }
 
         // ---- the order of the layers ----

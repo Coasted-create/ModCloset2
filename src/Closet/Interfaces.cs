@@ -81,28 +81,40 @@ public interface IGameFileCounts
     (long Read, long Missing, long Failed) GameFileCounts { get; }
 }
 
+/// <summary> The character's numbers and colours as Glamourer has them now. </summary>
+/// <param name="Numbers"> Glamourer's customize values by key ("Race", "Gender", "Clan", "Face", "Hairstyle", "Height" …). </param>
+/// <param name="Colours"> The colours of skin, hair, eyes and lips (the looks' keys → 0xRRGGBB); what Glamourer does not say is left out. </param>
+public sealed record CharacterNumbers(IReadOnlyDictionary<string, int> Numbers, IReadOnlyDictionary<string, uint> Colours);
+
+/// <summary> One thing the game's own character maker offers for a clan and gender. </summary>
+/// <param name="Key"> Glamourer's customize key ("Face", "Eyebrows", "Height" …). </param>
+/// <param name="Label"> The game's own name for it, in the game's language ("" when it has none). </param>
+/// <param name="Percent"> A slider from 0 to 100 (height, bust, muscles, ear or tail length). </param>
+/// <param name="Values"> Otherwise: the values it offers, in the game's order. </param>
+public sealed record BasicsMenu(string Key, string Label, bool Percent, IReadOnlyList<int> Values);
+
 /// <summary>
-/// The character's own numbers (Glamourer's customize: "Race", "Gender", "Clan", "Face", "Hairstyle", "Height" …), as a
-/// new look needs them (the game's <c>CharacterBasics</c>, a stand-in in the tests). Framework / draw thread; each call
-/// asks Glamourer once, so none of them is made every frame.
+/// The character's own numbers and colours, as a new look's Basics need them (the game's <c>CharacterBasics</c>, a
+/// stand-in in the tests). Framework / draw thread; <see cref="Now"/> and <see cref="Put"/> ask Glamourer, so neither is
+/// called every frame.
 /// </summary>
 public interface ICharacterBasics
 {
-    /// <summary> Why the numbers cannot be read or set now (one translated sentence), "" when they can. </summary>
+    /// <summary> Why the basics cannot be read or set now (one translated sentence), "" when they can. </summary>
     string Problem { get; }
 
-    /// <summary> Every number the character has now; null when Glamourer does not say. </summary>
-    IReadOnlyDictionary<string, int>? Now();
+    /// <summary> What the character has now; null when Glamourer does not say. </summary>
+    CharacterNumbers? Now();
 
-    /// <summary> Puts these numbers on the character (only these); false when Glamourer did not take them. </summary>
-    bool Put(IReadOnlyDictionary<string, int> values);
+    /// <summary> Puts these numbers and colours on the character (only these); false when Glamourer did not take them. </summary>
+    bool Put(IReadOnlyDictionary<string, int> numbers, IReadOnlyDictionary<string, uint> colours);
 
     /// <summary>
-    /// The values the game offers for one number for a clan (1..16) and gender (0 male, 1 female), in the order of its
-    /// own character maker; empty when the game does not say (then any number can be typed in by steps).
+    /// What the game's character maker offers for a clan (1..16) and gender (0 male, 1 female), in its own order; empty
+    /// when the game does not say (then the usual numbers are offered, to step through freely).
     /// </summary>
-    IReadOnlyList<int> Choices(string key, int clan, int gender)
-        => Array.Empty<int>();
+    IReadOnlyList<BasicsMenu> Menus(int clan, int gender)
+        => Array.Empty<BasicsMenu>();
 
     /// <summary> A clan's name in the game's language ("Seeker of the Sun"), "" when the game does not say. </summary>
     string ClanName(int clan, int gender)

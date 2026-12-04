@@ -151,6 +151,7 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         }
 
         ResolveKeeps();
+        TendBasics();
         TendDesigns();
 
         SettleMove();
