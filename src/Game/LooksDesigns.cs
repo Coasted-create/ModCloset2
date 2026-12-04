@@ -38,6 +38,18 @@ public sealed class LooksDesigns(Ipc ipc, Action<string>? log = null) : ILooksDe
         return answer.Id;
     }
 
+    public bool? Update(Guid id, string design)
+    {
+        if (!ipc.GlamourerAvailable || ipc.UpdateDesign(id, design) is not { } code || code == Ipc.CallFailed)
+            return null;
+        if (code == Ipc.GlamourerDesignNotFound)
+            return false;
+        if (code is Ipc.GlamourerSuccess or Ipc.GlamourerNothingDone)
+            return true;
+        log?.Invoke($"Mod Closet 2 looks: Glamourer did not change a design (code {code})");
+        return null;
+    }
+
     public bool Copy(string text)
     {
         try

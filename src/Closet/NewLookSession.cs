@@ -1,5 +1,6 @@
 using ModCloset2.Core;
 using ModCloset2.Library;
+using ModCloset2.Looks;
 
 namespace ModCloset2.Closet;
 
@@ -33,6 +34,241 @@ public sealed partial class ClosetSession
     private static bool Stacking(string shelf)
         => shelf is Pieces.Skin or Pieces.Makeup;
 
+    // ---- a new look as a Glamourer design ----
+    //
+    // A look made step by step is saved as a Glamourer design that turns its own mods on and every other body, skin, face
+    // and makeup mod off: switching between two such designs swaps the whole body, and the collection stays as it is. The
+    // design also holds the numbers the look's hair, face or tail show with, and the Basics the user changed. What each
+    // design turns on is remembered (ClosetData.NewLooks), so its "off" list is made again when mods come or go.
+
+    /// <summary> Glamourer's designs (the looks' own seam); null where there are none (the tests' sessions without it). </summary>
+    public ILooksDesigns? Designs { get; set; }
+
+    /// <summary> The character's own numbers; null where Glamourer is not reached. </summary>
+    public ICharacterBasics? Basics { get; set; }
+
+    /// <summary> The shelves of which a look has its own: a design turns every other mod of them off. </summary>
+    private static bool Exclusive(string shelf)
+        => shelf is Pieces.Bodies or Pieces.Skin or Pieces.Face or Pieces.Makeup;
+
+    /// <summary> What a Finish saves as a design once its Keep has run. </summary>
+    private sealed record DesignPlan(string Name, IReadOnlyList<PartKey> Parts, IReadOnlyDictionary<string, int> Numbers,
+        IReadOnlyDictionary<string, uint> Colours, Guid? Step = null);
+
+    private DesignPlan? _designDue;
+
+    /// <summary> The design the next Keep takes along (set around a Finish's Keep only). </summary>
+    private DesignPlan? _designNext;
+
+    private static string DesignNameOf(string name)
+        => Loc.F("Closet · {0}", name);
+
+    private string DesignProblem()
+    {
+        if (Designs is null)
+            return Loc.T("Glamourer designs are not available here.");
+        try
+        {
+            return Designs.Problem;
+        }
+        catch
+        {
+            return Loc.T("Glamourer did not answer.");
+        }
+    }
+
+    /// <summary>
+    /// The mods a design turns off beside what it turns on: every mod that is only body, skin, face or makeup (a mod that
+    /// is also clothes stays), fits the character and is not hidden. Folder and name, sorted by folder.
+    /// </summary>
+    private List<(string Mod, string Name)> OthersOff(IReadOnlyCollection<string> on)
+    {
+        var off = new List<(string, string)>();
+        foreach (var (mod, parts) in _byMod)
+        {
+            if (parts.Count == 0 || on.Contains(mod))
+                continue;
+            if (!parts.All(p => Exclusive(LayerOf(p.Key))) || !parts.Any(p => p.FitsMe))
+                continue;
+            off.Add((mod, parts[0].Name));
+        }
+
+        off.Sort((a, b) => string.Compare(a.Item1, b.Item1, StringComparison.OrdinalIgnoreCase));
+        return off;
+    }
+
+    private string DesignText(SavedNewLook look, IReadOnlyList<(string Mod, string Name)> off)
+    {
+        var pieces = look.Mods.Where(m => m.Socket >= 0)
+            .Select(m => new LookDesign.Piece((Socket)m.Socket, m.Item, m.Mod, m.Name, m.Options)).ToList();
+        var mods = look.Mods.Select(m => new LookDesign.ModSetting(m.Mod, m.Name, true, m.Priority, m.Options))
+            .Concat(off.Select(o => new LookDesign.ModSetting(o.Mod, o.Name, false, null, new Dictionary<string, List<string>>()))).ToList();
+        return LookDesign.Json(DesignNameOf(look.Name), pieces, look.Colours, new Dictionary<string, bool>(), mods,
+            look.Numbers.Count > 0 ? new LookDesign.Numbers(look.Numbers, look.Apply) : null);
+    }
+
+    /// <summary> Writes a saved look's design: in place when Glamourer can, else anew (the old one is taken away). False when not written. </summary>
+    private bool WriteDesign(SavedNewLook look, IReadOnlyList<(string Mod, string Name)> off)
+    {
+        if (Designs is null)
+            return false;
+        var text = DesignText(look, off);
+        if (look.DesignId != Guid.Empty && Designs.Update(look.DesignId, text) == true)
+        {
+            look.Off = off.Select(o => o.Mod).ToList();
+            return true;
+        }
+
+        if (Designs.Put(DesignNameOf(look.Name), text, look.DesignId == Guid.Empty ? null : look.DesignId) is not { } id)
+            return false;
+        look.DesignId = id;
+        look.Off      = off.Select(o => o.Mod).ToList();
+        return true;
+    }
+
+    /// <summary> A finished look's Keep has run (or there was nothing to keep): its design is made from what is on now. </summary>
+    private void MakeDesign(DesignPlan plan)
+    {
+        try
+        {
+            if (DesignProblem() is { Length: > 0 } problem)
+            {
+                SetStatus(problem, true);
+                return;
+            }
+
+            var saved = new SavedNewLook { Name = plan.Name, Colours = new Dictionary<string, uint>(plan.Colours) };
+            var now   = Basics?.Now();
+            // who the design is for: Glamourer reads a face or a hairstyle against the clan written beside it
+            if (now is not null)
+                foreach (var key in new[] { "Race", "Gender", "Clan", "BodyType" })
+                    if (now.TryGetValue(key, out var value))
+                        saved.Numbers[key] = value;
+            foreach (var (key, value) in plan.Numbers)
+            {
+                saved.Numbers[key] = now is not null && now.TryGetValue(key, out var have) ? have : value;
+                saved.Apply.Add(key);
+            }
+
+            foreach (var key in plan.Parts)
+            {
+                if (!_byKey.TryGetValue(key, out var part) || saved.Mods.Any(m => m.Mod.Equals(key.Mod, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                var mod = new SavedLookMod
+                {
+                    Mod      = key.Mod,
+                    Name     = part.Name,
+                    Priority = _wardrobe.PriorityOf(key.Mod),
+                    Options  = CurrentOptions(key.Mod).ToDictionary(kv => kv.Key, kv => kv.Value.ToList()),
+                };
+                if (!Pieces.IsBodyPiece(LayerOf(key)) && LookDesign.SlotOf(key.Socket) is not null && part.Versions.Count > 0)
+                {
+                    var version = _wardrobe.VersionShowing(key);
+                    mod.Socket = (int)key.Socket;
+                    mod.Item   = part.Versions[Math.Clamp(version, 0, part.Versions.Count - 1)].Id;
+                }
+
+                // the number its hair, face or tail shows with goes on with the design
+                foreach (var (number, value) in part.Customize)
+                {
+                    saved.Numbers[number] = now is not null && now.TryGetValue(number, out var have) ? have : value;
+                    if (!saved.Apply.Contains(number))
+                        saved.Apply.Add(number);
+                }
+
+                saved.Mods.Add(mod);
+            }
+
+            // a look saved again under its name takes its design over
+            var old = _data.NewLooks.FirstOrDefault(l => l.Name.Equals(plan.Name, StringComparison.CurrentCultureIgnoreCase));
+            if (old is not null)
+                saved.DesignId = old.DesignId;
+            var off = OthersOff(saved.Mods.Select(m => m.Mod).ToHashSet(StringComparer.OrdinalIgnoreCase));
+            if (!WriteDesign(saved, off))
+            {
+                SetStatus(DesignProblem() is { Length: > 0 } why ? why : Loc.T("Glamourer did not take the design."), true);
+                return;
+            }
+
+            if (old is not null)
+                _data.NewLooks.Remove(old);
+            _data.NewLooks.Add(saved);
+            _save();
+            SetStatus(off.Count == 0 ? Loc.F("Saved as the Glamourer design “{0}”.", DesignNameOf(plan.Name))
+                : Loc.F("Saved as the Glamourer design “{0}”. It turns {1} other body, skin, face and makeup mods off.", DesignNameOf(plan.Name), off.Count), false);
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"the new look's design could not be made: {ex}");
+            SetStatus(Loc.T("Glamourer did not take the design."), true);
+        }
+    }
+
+    private int _designsLibrary = -1;
+
+    /// <summary>
+    /// Once per frame: a finished look's design is made when its Keep has run, and when mods came or went, every saved
+    /// look's design gets its "off" list anew (one design a frame; a design the user deleted in Glamourer is forgotten).
+    /// </summary>
+    private void TendDesigns()
+    {
+        if (_designDue is { } due)
+        {
+            // its Keep first: made when that has run and the game is done with it, dropped when it failed (the try is
+            // back then, and Finish can be pressed again)
+            var state = due.Step is { } step ? _wardrobe.Step(step) : StepState.Done;
+            if (state == StepState.Pending || state == StepState.Done && _wardrobe.Busy)
+                return;
+            _designDue = null;
+            if (state == StepState.Done)
+                MakeDesign(due);
+            return;
+        }
+
+        // as the session has placed the mods (while a face is open): never from a list of mods that is behind the library
+        if (_data.NewLooks.Count == 0 || _libraryVersion == _designsLibrary || Designs is null)
+            return;
+        if (_libraryVersion != _library.Version || _membershipDirty || _libraryDirtyMods.Count > 0)
+            return;
+        var progress = _library.Progress;
+        if (!progress.Ready || progress.Detecting || _wardrobe.Busy || _newLookWalk is { Active: true })
+            return;
+        try
+        {
+            if (Designs.Problem.Length > 0)
+                return;
+            foreach (var look in _data.NewLooks)
+            {
+                var off = OthersOff(look.Mods.Select(m => m.Mod).ToHashSet(StringComparer.OrdinalIgnoreCase));
+                if (off.Select(o => o.Mod).SequenceEqual(look.Off, StringComparer.OrdinalIgnoreCase))
+                    continue;
+                if (look.DesignId != Guid.Empty && Designs.Update(look.DesignId, DesignText(look, off)) is { } done)
+                {
+                    if (done)
+                        look.Off = off.Select(o => o.Mod).ToList();
+                    else
+                        _data.NewLooks.Remove(look);
+                }
+                else if (!WriteDesign(look, off))
+                {
+                    // Glamourer takes none now: asked again with the next change of the mods
+                    _designsLibrary = _libraryVersion;
+                    return;
+                }
+
+                _save();
+                return; // the next one in the next frame
+            }
+
+            _designsLibrary = _libraryVersion;
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"the new looks' designs could not be refreshed: {ex}");
+            _designsLibrary = _libraryVersion;
+        }
+    }
+
     private sealed class NewLookWalk(ClosetSession s) : INewLook
     {
         private static readonly (string Id, string Name, string Hint, string Icon, string[] Shelves)[] Plan =
@@ -64,6 +300,9 @@ public sealed partial class ClosetSession
             if (s._tries.Count > 0 || s._colourTrying)
                 s.PutBack();
             _before = (s._selected, s._search, s._bodyChip, s._raceChip);
+            _name     = string.Empty;
+            _named    = false;
+            _noDesign = false;
             _shown.Clear();
             Active = true;
             _step  = -1;
@@ -83,15 +322,127 @@ public sealed partial class ClosetSession
 
         public void Finish()
         {
-            if (!Active)
+            if (!Active || !CanFinish)
                 return;
             s.Sync();
-            var any = s._tries.Count > 0;
+            var any  = s._tries.Count > 0;
+            var name = Name.Trim();
+            var plan = AsDesign ? new DesignPlan(name, DesignParts(), new Dictionary<string, int>(), new Dictionary<string, uint>()) : null;
             End();
             if (any)
-                s.KeepNamed(Loc.T("New look"));
+            {
+                // the design is made from what is on once the Keep has run (not at all when it failed)
+                s._designNext = plan;
+                s.KeepNamed(name.Length > 0 ? name : Loc.T("New look"));
+                s._designNext = null;
+            }
+            else if (plan is not null)
+            {
+                s._designDue = plan;
+            }
             else
+            {
                 s.SetStatus(Loc.T("Nothing was changed."), false);
+            }
+        }
+
+        // ---- the look's name, and its Glamourer design ----
+
+        private string _name = string.Empty;
+        private bool _named;
+        private bool _noDesign;
+
+        public string Name
+        {
+            get => _named ? _name : ProposedName();
+            set
+            {
+                var name = value.Length > 60 ? value[..60] : value;
+                if (_named && name == _name)
+                    return;
+                _name  = name;
+                _named = true;
+                s.Changed();
+            }
+        }
+
+        /// <summary> "New look", "New look 2" …: the first one no saved look has. </summary>
+        private string ProposedName()
+        {
+            var name = Loc.T("New look");
+            for (var i = 2; s._data.NewLooks.Any(l => l.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase)) && i < 1000; ++i)
+                name = Loc.F("New look {0}", i);
+            return name;
+        }
+
+        public bool AsDesign
+        {
+            get => !_noDesign && DesignProblem.Length == 0;
+            set
+            {
+                if (_noDesign == !value)
+                    return;
+                _noDesign = !value;
+                s.Changed();
+            }
+        }
+
+        private (string Text, long Frame)? _problem;
+
+        public string DesignProblem
+        {
+            get
+            {
+                // asked once a frame at most (the page asks several times while it draws)
+                if (_problem is { } p && p.Frame == s._frame)
+                    return p.Text;
+                var text = s.DesignProblem();
+                _problem = (text, s._frame);
+                return text;
+            }
+        }
+
+        public string DesignNote
+        {
+            get
+            {
+                if (DesignProblem is { Length: > 0 } problem)
+                    return problem;
+                if (!AsDesign)
+                    return Loc.T("The look is only kept on your character, as Keep does in the closet.");
+                s.Sync();
+                var on  = DesignParts().Select(k => k.Mod).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var off = s.OthersOff(on).Count;
+                var replaces = s._data.NewLooks.Any(l => l.Name.Equals(Name.Trim(), StringComparison.CurrentCultureIgnoreCase));
+                var text = off == 0
+                    ? Loc.F("The design “{0}” turns this look's {1} mods on.", DesignNameOf(Name.Trim()), on.Count)
+                    : Loc.F("The design “{0}” turns this look's {1} mods on and your {2} other body, skin, face and makeup mods off, so two looks never mix.",
+                        DesignNameOf(Name.Trim()), on.Count, off);
+                if (replaces)
+                    text += " " + Loc.T("It takes the place of the design saved under this name before.");
+                return text + " " + Loc.T("For Glamourer to switch the mods with a design, turn on “Always Apply Associated Mods” in Glamourer's settings.");
+            }
+        }
+
+        public bool CanFinish
+            => Active && Name.Trim().Length > 0 && (HasChanges || AsDesign && DesignParts().Count > 0);
+
+        /// <summary>
+        /// The parts the design turns on, the lowest layer first: everything the look has on the body shelves (what was on
+        /// and stays, and what was picked), and of the clothes only what was picked in the walk.
+        /// </summary>
+        private List<PartKey> DesignParts()
+        {
+            var parts = new List<PartKey>();
+            foreach (var plan in Plan)
+                foreach (var shelf in plan.Shelves)
+                {
+                    var has = Has(shelf).Where(h => !h.ComingOff && (Pieces.IsBodyPiece(shelf) || !h.Kept)).Select(h => h.Part.Key).ToList();
+                    has.Reverse();
+                    parts.AddRange(has);
+                }
+
+            return parts;
         }
 
         /// <summary> Everything was put back from elsewhere (the window closed): the new look is over. </summary>

@@ -135,11 +135,15 @@ public sealed class Plugin : IDalamudPlugin
             // the looks: the session is their outfit and try-on; their file sits next to the settings, the old plugin's
             // settings are only read (once, for the old looks)
             _looksFile = new LooksFileStore(configDir, Path.Combine(pluginConfigs, "ModCloset.json"), m => _log.Warning($"Mod Closet 2 looks: {m}"));
+            var designs = new LooksDesigns(Ipc, m => _log.Information(m));
             Looks = new LooksEngine(Session, new LooksLibrary(Session, Library), new LooksColours(Colours), _looksFile,
                 new LooksUndo(Session, () => Looks), new SystemLooksClock(), Library.Detector, m => _log.Information(m),
                 // a look worn by itself (a gearset or job), and kept as a Glamourer design
-                new LooksGame(objects, data), new LooksDesigns(Ipc, m => _log.Information(m)));
+                new LooksGame(objects, data), designs);
             Session.Looks = Looks;
+            // a new look: saved as a Glamourer design, and its Basics are the character's own numbers
+            Session.Designs = designs;
+            Session.Basics  = new CharacterBasics(Ipc, _game, data, m => _log.Information(m));
 
             // both put back what is being tried when they close (their OnClose)
             _window = new ClosetWindow(Session, pi.UiBuilder, textures, log);

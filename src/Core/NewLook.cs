@@ -139,4 +139,22 @@ public interface INewLook
 
     /// <summary> Something was picked: Finish has something to keep. </summary>
     bool HasChanges { get; }
+
+    /// <summary> The look's name (its design's): the closet's proposal until the user types one. </summary>
+    string Name { get; set; }
+
+    /// <summary>
+    /// Finish also saves the look as a Glamourer design that turns its own mods on and every other body, skin, face and
+    /// makeup mod off. On unless the user turned it off; never on while <see cref="DesignProblem"/> says why not.
+    /// </summary>
+    bool AsDesign { get; set; }
+
+    /// <summary> Why no design can be made (Glamourer is not running …), "" when one can. </summary>
+    string DesignProblem { get; }
+
+    /// <summary> One or two sentences for the Finish page: what Finish does with the design. </summary>
+    string DesignNote { get; }
+
+    /// <summary> Finish has something to do: a name, and something picked or a design to save. </summary>
+    bool CanFinish { get; }
 }

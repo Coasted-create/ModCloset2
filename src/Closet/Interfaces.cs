@@ -81,6 +81,34 @@ public interface IGameFileCounts
     (long Read, long Missing, long Failed) GameFileCounts { get; }
 }
 
+/// <summary>
+/// The character's own numbers (Glamourer's customize: "Race", "Gender", "Clan", "Face", "Hairstyle", "Height" …), as a
+/// new look needs them (the game's <c>CharacterBasics</c>, a stand-in in the tests). Framework / draw thread; each call
+/// asks Glamourer once, so none of them is made every frame.
+/// </summary>
+public interface ICharacterBasics
+{
+    /// <summary> Why the numbers cannot be read or set now (one translated sentence), "" when they can. </summary>
+    string Problem { get; }
+
+    /// <summary> Every number the character has now; null when Glamourer does not say. </summary>
+    IReadOnlyDictionary<string, int>? Now();
+
+    /// <summary> Puts these numbers on the character (only these); false when Glamourer did not take them. </summary>
+    bool Put(IReadOnlyDictionary<string, int> values);
+
+    /// <summary>
+    /// The values the game offers for one number for a clan (1..16) and gender (0 male, 1 female), in the order of its
+    /// own character maker; empty when the game does not say (then any number can be typed in by steps).
+    /// </summary>
+    IReadOnlyList<int> Choices(string key, int clan, int gender)
+        => Array.Empty<int>();
+
+    /// <summary> A clan's name in the game's language ("Seeker of the Sun"), "" when the game does not say. </summary>
+    string ClanName(int clan, int gender)
+        => string.Empty;
+}
+
 /// <summary> Where a wardrobe step stands. </summary>
 public enum StepState
 {
@@ -149,6 +177,10 @@ public interface IWardrobe
 
     /// <summary> Which version of a gear part is on (index into its versions), -1 when unknown. </summary>
     int VersionShowing(PartKey part);
+
+    /// <summary> A mod's priority in the player's collection, null when it has no settings there or they are not known. </summary>
+    int? PriorityOf(string mod)
+        => null;
 
     /// <summary> The mod whose ring shows on that finger in the kept outfit (null: none of the closet's, or not known). </summary>
     string? RingOn(Hands hand);

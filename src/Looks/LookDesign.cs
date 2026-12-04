@@ -58,7 +58,21 @@ public static class LookDesign
         return C(r) << 16 | C(g) << 8 | C(b);
     }
 
-    public static string Json(string name, IReadOnlyList<Piece> pieces, IReadOnlyDictionary<string, uint> colours, IReadOnlyDictionary<string, bool> showing)
+    /// <summary>
+    /// One mod a design sets beside its pieces' mods: on (with its options and, when known, its priority) or off. A look
+    /// made step by step turns its own body, skin, face and makeup on and every other such mod off, so two looks never mix.
+    /// </summary>
+    public sealed record ModSetting(string Mod, string ModName, bool On, int? Priority, IReadOnlyDictionary<string, List<string>> Options);
+
+    /// <summary>
+    /// The character's numbers a design holds (Glamourer's customize keys: "Race", "Gender", "Clan", "Face", "Hairstyle" …):
+    /// those in <paramref name="Apply"/> are put on, the others only say who the design is for (Glamourer checks a face or a
+    /// hairstyle against the clan it reads beside it).
+    /// </summary>
+    public sealed record Numbers(IReadOnlyDictionary<string, int> Values, IReadOnlyCollection<string> Apply);
+
+    public static string Json(string name, IReadOnlyList<Piece> pieces, IReadOnlyDictionary<string, uint> colours, IReadOnlyDictionary<string, bool> showing,
+        IReadOnlyList<ModSetting>? modSettings = null, Numbers? numbers = null)
     {
         var now = DateTimeOffset.UtcNow.ToString("O");
         var equipment = new JsonObject();
@@ -89,8 +103,32 @@ public static class LookDesign
             var settings = new JsonObject();
             foreach (var (group, chosen) in piece.Options)
                 settings[group] = new JsonArray(chosen.Select(c => (JsonNode?)JsonValue.Create(c)).ToArray());
+            // a mod set below too (a body that is also the look's top) is written once, there, with its priority
+            if (modSettings?.Any(m => m.Mod.Equals(piece.Mod, StringComparison.OrdinalIgnoreCase)) == true)
+                continue;
             mods.Add(new JsonObject { ["Name"] = piece.ModName, ["Directory"] = piece.Mod, ["Enabled"] = true, ["Priority"] = 0, ["Settings"] = settings });
         }
+
+        var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var mod in modSettings ?? Array.Empty<ModSetting>())
+        {
+            if (!written.Add(mod.Mod))
+                continue;
+            var entry = new JsonObject { ["Name"] = mod.ModName, ["Directory"] = mod.Mod, ["Enabled"] = mod.On };
+            // no priority: Glamourer leaves the mod where it is in the collection
+            if (mod.Priority is { } priority)
+                entry["Priority"] = priority;
+            var settings = new JsonObject();
+            foreach (var (group, chosen) in mod.Options)
+                settings[group] = new JsonArray(chosen.Select(c => (JsonNode?)JsonValue.Create(c)).ToArray());
+            entry["Settings"] = settings;
+            mods.Add(entry);
+        }
+
+        var customize = new JsonObject { ["ModelId"] = 0 };
+        if (numbers is not null)
+            foreach (var (key, value) in numbers.Values)
+                customize[key] = new JsonObject { ["Value"] = value, ["Apply"] = numbers.Apply.Contains(key) };
 
         var design = new JsonObject
         {
@@ -101,7 +139,7 @@ public static class LookDesign
             ["Name"]         = name,
             ["Description"]  = "Mod Closet",
             ["Equipment"]    = equipment,
-            ["Customize"]    = new JsonObject { ["ModelId"] = 0 },
+            ["Customize"]    = customize,
             ["Parameters"]   = parameters,
             ["Mods"]         = mods,
         };

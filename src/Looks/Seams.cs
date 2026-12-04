@@ -77,6 +77,13 @@ public interface ILooksDesigns
 
     /// <summary> Puts a text on the clipboard; false when that is not possible. </summary>
     bool Copy(string text);
+
+    /// <summary>
+    /// Changes a design in place from a design text (it keeps its id): true when done, false when the design is gone,
+    /// null when this Glamourer cannot do it (then <see cref="Put"/> makes it anew).
+    /// </summary>
+    bool? Update(Guid id, string design)
+        => null;
 }
 
 /// <summary> A Keep of a try that started as a look. <see cref="Serial"/> goes up by one with every such Keep. </summary>

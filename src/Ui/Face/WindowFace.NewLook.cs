@@ -367,8 +367,42 @@ public sealed partial class WindowFace
     {
         Stats.Places["new-look-summary"] = r;
         var lines = walk.Summary;
-        var note  = Loc.T("Finish keeps this look on your character, as Keep does in the closet. One Undo takes all of it back.");
-        var noteLines = Painter.Wrap(_c, note, r.W - P(32), Theme.Caption, 3);
+
+        // the look's name, and whether it becomes a Glamourer design
+        var problem = walk.DesignProblem;
+        var tick    = Loc.T("Save as a Glamourer design");
+        var tickW   = P(6) + P(18) + P(10) + _c.Measure(tick, Theme.Caption).X + P(10);
+        var fbox    = new Rect(r.X, r.Y, Math.Min(P(320), r.W - tickW - P(16)), P(36));
+        Stats.Places["new-look-name"] = fbox;
+        _c.FillRect(fbox, Theme.Rail, P(9));
+        var lookName = walk.Name;
+        var changed  = _c.TextField("new-look-name", fbox.Inset(P(12), 0), ref lookName, Loc.T("Name of the look"), Theme.Body, Theme.Text, Theme.Muted, false, true, out var active);
+        if (active)
+            _c.StrokeRect(fbox, Theme.Accent.Fade(0.55f), P(9), Math.Max(1, _u));
+        if (changed)
+            walk.Name = lookName;
+        var trow = new Rect(fbox.Right + P(16), fbox.Y, tickW, fbox.H);
+        Stats.Places["new-look-design"] = trow;
+        var on    = walk.AsDesign;
+        var can   = problem.Length == 0;
+        var tresp = _ui.Interact("new-look-design", trow, can);
+        if (tresp.Hovered && can)
+            _c.FillRect(trow, Theme.HoverWash, P(7));
+        var check = new Rect(trow.X + P(6), trow.Center.Y - P(9), P(18), P(18));
+        _c.FillRect(check, on ? Theme.Accent : Theme.Rail, P(5));
+        if (!on)
+            _c.StrokeRect(check, Theme.EdgeStrong.Fade(can ? 1f : 0.5f), P(5), Math.Max(1, _u));
+        else
+            Painter.Icon(_c, Icons.Check, check.Center, P(13), Theme.OnAccent, 2.4f);
+        Painter.TextIn(_c, new Rect(check.Right + P(10), trow.Y, trow.Right - check.Right - P(10), trow.H), tick, Theme.Caption, can ? Theme.Text : Theme.Muted);
+        if (!can)
+            _ui.Tip("new-look-design", trow, problem);
+        if (tresp.Clicked && can)
+            walk.AsDesign = !on;
+        r = new Rect(r.X, fbox.Bottom + P(12), r.W, r.H - fbox.H - P(12));
+
+        var note  = Loc.T("Finish keeps this look on your character, as Keep does in the closet. One Undo takes all of it back.") + " " + walk.DesignNote;
+        var noteLines = Painter.Wrap(_c, note, r.W - P(32), Theme.Caption, 5);
         var noteH = P(20) + noteLines.Count * _c.LineHeight(Theme.Caption);
         var view  = new Rect(r.X, r.Y, r.W, r.H - noteH - P(10));
         if (lines.Count == 0)
@@ -445,10 +479,11 @@ public sealed partial class WindowFace
             GoStep(walk, at - 1);
 
         // Finish waits for the game (what is tried must be on the character before it is kept) and for a pick
-        var canFinish = walk.HasChanges && !busy;
+        var canFinish = walk.CanFinish && !busy;
         var nextResp  = Painter.Button(_ui, "new-look-next", next, nextText, ButtonKind.Primary, !last || canFinish);
         if (last)
-            _ui.Tip("new-look-next", next, walk.HasChanges ? Loc.T("Keep this look on your character") : Loc.T("Nothing picked yet"));
+            _ui.Tip("new-look-next", next, walk.CanFinish ? walk.AsDesign ? Loc.T("Keep this look on your character and save it as a Glamourer design") : Loc.T("Keep this look on your character")
+                : walk.Name.Trim().Length == 0 ? Loc.T("Give the look a name first") : Loc.T("Nothing picked yet"));
         if (nextResp.Clicked)
         {
             if (!last)

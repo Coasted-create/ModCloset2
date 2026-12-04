@@ -157,6 +157,9 @@ public sealed partial class Wardrobe : IWardrobe, IPeriodicReader, IDisposable
     public IReadOnlyDictionary<string, List<string>> CurrentOptions(string mod)
         => OptionPicker.Starting(_mod(mod)?.Groups ?? Array.Empty<GroupInfo>(), SavedOptions(mod), Races.CodesFor(_game.Player().RaceCode), _body());
 
+    public int? PriorityOf(string mod)
+        => Settings.TryGetValue(mod, out var s) ? s.Priority : null;
+
     public int? CustomizeNow(string key)
         => _keptCustomize.TryGetValue(key, out var value) ? value : null;
 

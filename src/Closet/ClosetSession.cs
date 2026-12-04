@@ -151,6 +151,7 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         }
 
         ResolveKeeps();
+        TendDesigns();
 
         SettleMove();
 
@@ -3178,6 +3179,12 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         var requests = TryRequests(keep: true);
         _wardrobe.Keep(step, Loc.F("Keep {0}", name), requests);
         _resolving = (step, _tries.ToList());
+        // a new look's design waits for this step
+        if (_designNext is { } design)
+        {
+            _designDue  = design with { Step = step };
+            _designNext = null;
+        }
         // a hair, face, tail or ear part kept with options for another number than the one it shows with: it is on, and
         // stays on, but nothing of it shows; the status line says so instead of "Kept"
         var unseen = requests.Where(r => !r.Nothing && _byKey.TryGetValue(r.Key, out var kp)
