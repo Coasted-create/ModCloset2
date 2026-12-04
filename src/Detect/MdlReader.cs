@@ -9,6 +9,9 @@ public sealed class MeshData
     public float[] Positions = Array.Empty<float>(); // x, y, z per vertex
     public int[] Indices = Array.Empty<int>();       // three per triangle
 
+    /// <summary> x, y, z per vertex when the mesh has normals (else empty). </summary>
+    public float[] Normals = Array.Empty<float>();
+
     /// <summary> The mesh's bones by name; per vertex <see cref="Influences"/> slots (index into BoneNames) with weights. </summary>
     public string[] BoneNames = Array.Empty<string>();
     public byte[] BoneIndices = Array.Empty<byte>();
@@ -397,6 +400,19 @@ public static class MdlReader
             d.Positions[v * 3]     = x;
             d.Positions[v * 3 + 1] = y;
             d.Positions[v * 3 + 2] = z;
+        }
+
+        if (decl.FirstOrDefault(e => e.Usage == UsageNormal) is { } ne && decl.Any(e => e.Usage == UsageNormal) && ne.Stream < 3)
+        {
+            d.Normals = new float[n * 3];
+            for (var v = 0; v < n; ++v)
+            {
+                var at = vBase + mesh.Offsets[ne.Stream] + (long)v * mesh.Strides[ne.Stream] + ne.Offset;
+                var (x, y, z) = ReadXyz(data, at, ne.Type);
+                d.Normals[v * 3]     = float.IsFinite(x) ? x : 0;
+                d.Normals[v * 3 + 1] = float.IsFinite(y) ? y : 0;
+                d.Normals[v * 3 + 2] = float.IsFinite(z) ? z : 0;
+            }
         }
 
         var indexStart = iBase + mesh.StartIndex * 2L;

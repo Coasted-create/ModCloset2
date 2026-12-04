@@ -89,6 +89,9 @@ public static class HoleFill
         return false;
     }
 
+    private static Vector3 N(MeshData m, int v)
+        => new(m.Normals[v * 3], m.Normals[v * 3 + 1], m.Normals[v * 3 + 2]);
+
     private static Vector3 P(MeshData m, int v)
         => new(m.Positions[v * 3], m.Positions[v * 3 + 1], m.Positions[v * 3 + 2]);
 
@@ -99,17 +102,31 @@ public static class HoleFill
     public static List<List<int>> Rings(MeshData m)
     {
         // one id per place (vertices split for UV seams or normals are one place)
-        var index = new Dictionary<(int, int, int), int>();
-        var first = new List<int>();
-        var id    = new int[m.VertexCount];
+        // one id per place and side: vertices split for UV seams or hard edges are one place, but the front and the back
+        // of double-sided cloth (normals facing apart) are two, so a hole through both is two rings
+        var index   = new Dictionary<(int, int, int), List<int>>();
+        var first   = new List<int>();
+        var id      = new int[m.VertexCount];
+        var normals = m.Normals.Length >= m.VertexCount * 3;
         for (var v = 0; v < m.VertexCount; ++v)
         {
             var p   = P(m, v);
             var key = ((int)MathF.Round(p.X / FitMesh.WeldDistance), (int)MathF.Round(p.Y / FitMesh.WeldDistance), (int)MathF.Round(p.Z / FitMesh.WeldDistance));
-            if (!index.TryGetValue(key, out var k))
+            if (!index.TryGetValue(key, out var ids))
+                index[key] = ids = new List<int>();
+            var k = -1;
+            foreach (var other in ids)
+                if (!normals || Vector3.Dot(N(m, v), N(m, first[other])) > -0.2f)
+                {
+                    k = other;
+                    break;
+                }
+
+            if (k < 0)
             {
-                index[key] = k = first.Count;
+                k = first.Count;
                 first.Add(v);
+                ids.Add(k);
             }
 
             id[v] = k;
