@@ -106,6 +106,43 @@ public sealed class SavedNewLook
 
     /// <summary> The mods it turned off when it was last written (folders, sorted). </summary>
     public List<string> Off { get; set; } = new();
+
+    /// <summary> The jobs (abbreviations) and seasons (0 spring … 3 winter) it is put on by itself for. </summary>
+    public List<string> Jobs { get; set; } = new();
+    public List<int> Seasons { get; set; } = new();
+
+    /// <summary> Names of mods it should have that the library does not (a look pack from someone else). </summary>
+    public List<string> Missing { get; set; } = new();
+    public DateTime SavedUtc { get; set; }
+}
+
+/// <summary> One pick of a new look's draft. </summary>
+[Serializable]
+public sealed class DraftPick
+{
+    /// <summary> The part (<see cref="PartKey.ToString"/>). </summary>
+    public string Part { get; set; } = string.Empty;
+
+    /// <summary> It comes off (a "nothing" pick of a thing that was on). </summary>
+    public bool Nothing { get; set; }
+    public int Version { get; set; }
+    public int Hand { get; set; }
+    public Dictionary<string, List<string>>? Options { get; set; }
+}
+
+/// <summary> A new look that was not finished: what was picked so far, in the order it goes on. </summary>
+[Serializable]
+public sealed class NewLookDraft
+{
+    public string Name { get; set; } = string.Empty;
+    public string Step { get; set; } = string.Empty;
+    public List<DraftPick> Picks { get; set; } = new();
+
+    /// <summary> The Basics that were changed (Glamourer's customize keys, and the colours). </summary>
+    public Dictionary<string, int> Numbers { get; set; } = new();
+    public Dictionary<string, uint> Colours { get; set; } = new();
+    public bool NoDesign { get; set; }
+    public DateTime SavedUtc { get; set; }
 }
 
 /// <summary>
@@ -172,6 +209,9 @@ public sealed class ClosetData
 
     /// <summary> The looks made with "New look" that are Glamourer designs. </summary>
     public List<SavedNewLook> NewLooks { get; set; } = new();
+
+    /// <summary> New looks that were not finished. </summary>
+    public List<NewLookDraft> NewLookDrafts { get; set; } = new();
 
     /// <summary> Moves what is remembered about a mod when Penumbra renames its directory. </summary>
     public bool RenameMod(string oldDirectory, string newDirectory)
@@ -244,6 +284,13 @@ public sealed class ClosetData
                 if (look.Off[i].Equals(oldDirectory, StringComparison.OrdinalIgnoreCase))
                     look.Off[i] = newDirectory;
         }
+
+        foreach (var pick in NewLookDrafts.SelectMany(d => d.Picks))
+            if (PartKey.TryParse(pick.Part, out var key) && key.Mod.Equals(oldDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                pick.Part = new PartKey(newDirectory, key.Socket).ToString();
+                changed   = true;
+            }
 
         return changed;
     }

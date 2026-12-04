@@ -24,7 +24,7 @@ public sealed partial class WindowFace
         if (_s.NewLook is not { } walk)
             return;
         var ready = _s.Scan.Ready && _s.Scan.Problem.Length == 0;
-        if (Painter.IconButton(_ui, "new-look", r, Icons.Plus, Loc.T("New look: build a character step by step"), ready).Clicked)
+        if (Painter.IconButton(_ui, "new-look", r, Icons.Plus, Loc.T("New look: build a character step by step, or open one you saved"), ready).Clicked)
         {
             ClosePanel();
             _view = View.Shelf;
@@ -66,7 +66,8 @@ public sealed partial class WindowFace
 
         var rail  = new Rect(body.X, body.Y, P(284), body.H);
         var right = new Rect(rail.Right, body.Y, body.W - rail.W, body.H);
-        NewLookRail(rail, walk, steps, step);
+        var comparing = walk.Comparing;
+        NewLookRail(rail, walk, steps, step, !comparing);
 
         var x      = right.X + P(24);
         var w      = right.W - P(48);
@@ -74,20 +75,40 @@ public sealed partial class WindowFace
         var header = new Rect(x, right.Y + P(16), w, P(40));
         var here   = steps[step];
         var shelf  = walk.Shelf;
+        if (comparing)
+        {
+            // the character shows as it was: nothing to pick until the new look is on again
+            if (_panelOpen)
+                ClosePanel();
+            NewLookBefore(new Rect(x, right.Y + P(16), w, right.H - P(32)), walk);
+            Toast(new Rect(x, right.Y, w, right.H), right.Bottom - P(18));
+            return;
+        }
+
         HeaderText(header, here.Name, shelf.Length > 0 ? _s.Cards.Count : null, false);
+        NewLookHeaderSide(new Rect(x + w * 0.4f, header.Y, w * 0.6f, header.H), walk, here);
         var y2 = header.Bottom + P(2);
         Painter.TextIn(_c, new Rect(x, y2, w, P(22)), Painter.Fit(_c, here.Hint, w, Theme.Body), Theme.Body, Theme.Muted);
         y2 += P(22) + P(12);
+
+        // what does not go together: about this step (on Finish: about all of them), above the bar
+        var all    = walk.Warnings;
+        var warns  = here.Id == NewLookSteps.Finish ? all : all.Where(wn => wn.Step == step).ToList();
+        var warnH  = warns.Count == 0 ? 0 : Math.Min(warns.Count, WarningsShown) * P(30) + P(8);
+        var bottom = bar.Y - P(14) - warnH;
 
         if (shelf.Length == 0)
         {
             // the panel beside the closet is about a shelf: none here
             if (_panelOpen)
                 ClosePanel();
-            if (here.Id == NewLookSteps.Basics)
-                NewLookBasics(new Rect(x, y2, w, bar.Y - P(14) - y2), walk);
+            var page = new Rect(x, y2, w, bottom - y2);
+            if (here.Id == NewLookSteps.Looks)
+                NewLookLooks(page, walk);
+            else if (here.Id == NewLookSteps.Basics)
+                NewLookBasics(page, walk);
             else
-                NewLookSummary(new Rect(x, y2, w, bar.Y - P(14) - y2), walk);
+                NewLookSummary(page, walk);
         }
         else
         {
@@ -112,11 +133,14 @@ public sealed partial class WindowFace
                 y2 += P(72);
             }
 
-            Grid(new Rect(x, y2, w, bar.Y - P(14) - y2), false);
+            Grid(new Rect(x, y2, w, bottom - y2), false);
         }
 
+        if (warnH > 0)
+            NewLookWarnings(new Rect(x, bottom + P(6), w, warnH - P(6)), walk, warns);
         NewLookBar(bar, walk, steps, step);
-        Toast(new Rect(x, right.Y, w, right.H), bar.Y);
+        // the status line sits over the warnings, not on them
+        Toast(new Rect(x, right.Y, w, right.H), warnH > 0 ? bottom + P(6) : bar.Y);
     }
 
     private void NewLookTop(Rect bar, INewLook walk)
@@ -128,6 +152,24 @@ public sealed partial class WindowFace
         Stats.Places["new-look-cancel"] = cancel;
         var resp = Painter.Button(_ui, "new-look-cancel", cancel, text, ButtonKind.Outline);
         _ui.Tip("new-look-cancel", cancel, Loc.T("Stop making this look: your character is as before"));
+        var draftText = Loc.T("Save draft");
+        var draftW    = Painter.ButtonWidth(_c, draftText, Theme.Body, P(16));
+        var draft     = new Rect(cancel.X - P(10) - draftW, cancel.Y, draftW, cancel.H);
+        var canDraft  = walk.CanSaveDraft && !IsSlim;
+        if (!IsSlim)
+        {
+            Stats.Places["new-look-draft"] = draft;
+            if (Painter.Button(_ui, "new-look-draft", draft, draftText, ButtonKind.Outline, canDraft).Clicked && canDraft)
+            {
+                ClosePanel();
+                walk.SaveDraft();
+                return;
+            }
+
+            _ui.Tip("new-look-draft", draft, Loc.T("Keep what you picked so far for later: your character is as before until you pick it up again"));
+            cancel = draft;
+        }
+
         var left  = bar.X + P(20);
         var title = Loc.T("New look");
         var style = IsSlim ? Theme.Title.Sized(22) : Theme.Title;
@@ -142,8 +184,9 @@ public sealed partial class WindowFace
         }
     }
 
+
     /// <summary> The steps, where the shelves are: a number (or a picture of what the look has there), the name, and what is picked. </summary>
-    private void NewLookRail(Rect r, INewLook walk, IReadOnlyList<NewLookStep> steps, int at)
+    private void NewLookRail(Rect r, INewLook walk, IReadOnlyList<NewLookStep> steps, int at, bool enabled = true)
     {
         _c.FillRect(r, Theme.Rail, BottomRounding, Corners.BottomLeft);
         _c.FillRect(new Rect(r.Right - 1, r.Y, 1, r.H), Theme.Line);
@@ -157,7 +200,7 @@ public sealed partial class WindowFace
             y += P(52);
             var id = "new-look-step/" + s.Id;
             Stats.Places[id] = row;
-            var resp = _ui.Interact(id, row, !s.Empty);
+            var resp = _ui.Interact(id, row, !s.Empty && enabled);
             if (i == at)
                 _c.FillRect(row, Theme.Picked, P(8));
             else if (resp.Hovered && !s.Empty)
@@ -412,7 +455,7 @@ public sealed partial class WindowFace
             // chips rows take the whole width; the others go two to a line
             foreach (var row in group.Rows.Where(g => g.Kind == BasicsKind.Chips))
                 y = BasicsChips(new Rect(r.X, y, r.W, P(30)), walk, row, nameW, busy) + P(8);
-            var rest = group.Rows.Where(g => g.Kind != BasicsKind.Chips).ToList();
+            var rest = group.Rows.Where(g => g.Kind is not (BasicsKind.Chips or BasicsKind.Ticks)).ToList();
             var colW = (r.W - P(24)) / 2;
             for (var i = 0; i < rest.Count; ++i)
             {
@@ -423,7 +466,11 @@ public sealed partial class WindowFace
                     BasicsSteps(cell, walk, rest[i], nameW, busy);
             }
 
-            y += (rest.Count + 1) / 2 * P(42) + P(10);
+            y += (rest.Count + 1) / 2 * P(42);
+            // things that are on or off, each by itself, under the rows
+            foreach (var row in group.Rows.Where(g => g.Kind == BasicsKind.Ticks))
+                y = BasicsChips(new Rect(r.X, y, r.W, P(30)), walk, row, nameW, busy) + P(8);
+            y += P(10);
         }
 
         var colours = walk.BasicsColours;
@@ -479,9 +526,24 @@ public sealed partial class WindowFace
             }
 
             var box    = new Rect(x, y, w, r.H);
-            var id     = "new-look-basic/" + row.Key + "/" + option.Value;
+            var ticks  = row.Kind == BasicsKind.Ticks;
+            var id     = ticks ? "new-look-basic/" + option.Key : "new-look-basic/" + row.Key + "/" + option.Value;
             Stats.Places[id] = box;
-            var picked = option.Value == row.Value;
+            var picked = ticks ? option.On : option.Value == row.Value;
+            // a tick goes on and off; a choice only to another one
+            if (ticks)
+            {
+                var tr = _ui.Interact(id, box, !busy);
+                _c.FillRect(box, picked ? Theme.Picked : tr.Hovered && !busy ? Theme.HoverWash : Colr.Transparent, box.H / 2);
+                if (!picked)
+                    _c.StrokeRect(box, Theme.Edge, box.H / 2, Math.Max(1, _u));
+                Painter.TextIn(_c, box, option.Name, Theme.Caption, picked ? Theme.Accent : busy ? Theme.Muted : Theme.Text, 0.5f);
+                if (tr.Clicked && !busy)
+                    walk.SetBasic(option.Key, picked ? 0 : 255);
+                x += w + P(6);
+                continue;
+            }
+
             var resp   = _ui.Interact(id, box, !picked && !busy);
             _c.FillRect(box, picked ? Theme.Picked : resp.Hovered && !busy ? Theme.HoverWash : Colr.Transparent, box.H / 2);
             if (!picked)
@@ -685,6 +747,20 @@ public sealed partial class WindowFace
         if (!first && Painter.Button(_ui, "new-look-back", back, backText, ButtonKind.Outline).Clicked)
             GoStep(walk, at - 1);
 
+        // the character as it was, for a moment
+        var beforeText = Loc.T("Show before");
+        var beforeW    = Painter.ButtonWidth(_c, beforeText, Theme.Body, P(14));
+        var before     = new Rect((first ? next.X : back.X) - P(10) - beforeW, next.Y, beforeW, P(40));
+        var canBefore  = walk.CanCompare && !busy;
+        Stats.Places["new-look-before"] = before;
+        if (Painter.Button(_ui, "new-look-before", before, beforeText, ButtonKind.Quiet, canBefore).Clicked && canBefore)
+        {
+            ClosePanel();
+            walk.Compare(true);
+        }
+
+        _ui.Tip("new-look-before", before, Loc.T("Shows your character as it was before this look, until you switch back. Nothing you picked is lost."));
+
         // Finish waits for the game (what is tried must be on the character before it is kept) and for a pick
         var canFinish = walk.CanFinish && !busy;
         var nextResp  = Painter.Button(_ui, "new-look-next", next, nextText, ButtonKind.Primary, !last || canFinish);
@@ -707,7 +783,7 @@ public sealed partial class WindowFace
         var leadW = _c.Measure(lead, Theme.Small).X;
         Painter.TextIn(_c, new Rect(x, r.Y, leadW, r.H), lead, Theme.Small, Theme.Muted);
         x += leadW + P(12);
-        var room = (first ? next.X : back.X) - P(16) - x - (busy ? P(34) : 0);
+        var room = before.X - P(16) - x - (busy ? P(34) : 0);
         var text = at + 1 < steps.Count ? Loc.T("Everything shows on you at once. Nothing is kept until Finish.") : string.Empty;
         var tw   = text.Length > 0 && room > P(120) ? Painter.TextIn(_c, new Rect(x, r.Y, room, r.H), Painter.Fit(_c, text, room, Theme.Caption), Theme.Caption, Theme.Muted) : 0;
         if (busy)

@@ -41,6 +41,12 @@ lets you try one on with a click, and keeps it only when you say so.
   time, in an order you set. Finish keeps it all as one step and saves the look as a Glamourer design that turns its
   own mods on and your other body, skin, face and makeup mods off, so two looks never mix (for Glamourer to switch the
   mods with a design, turn on "Always Apply Associated Mods" in its settings). Cancel puts everything back.
+  The basics also have face paint and the facial features. While you pick, a line above the bar says what does not go
+  together (a skin for another body, makeup for another face, a layer that is covered whole), "Show before" shows your
+  character as it was for a moment, and on Clothes "Propose clothes" fills the empty slots from your own clothes (by
+  maker, names and body; the closet does not know a mod's colours beyond what its name says). "Save draft" keeps a look
+  for later. "My looks" lists drafts and finished looks: wear one, change it, copy it, share it as a look pack (a
+  small text that names its mods; it holds no mod files), or pick jobs and seasons it is put on for by itself.
 - **Weapons.** Main hand and Off hand shelves; a tried weapon goes in your hand when your job can hold it.
 - **On you.** Point at a part of your character to flip through that shelf.
 - **Make it its own mod.** Copy one piece out of a big mod into a new mod of its own. The mod it comes from is not

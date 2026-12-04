@@ -143,6 +143,10 @@ public sealed class Plugin : IDalamudPlugin
             Session.Looks = Looks;
             // a new look: saved as a Glamourer design, and its Basics are the character's own numbers
             Session.Designs = designs;
+            var looksGame = new LooksGame(objects, data);
+            Session.GameJobs      = looksGame;
+            Session.PacksFolder   = Path.Combine(configDir, "look packs");
+            Session.ClipboardText = designs.Paste;
             Session.GameItem = GameItemIn;
             Session.Basics  = new CharacterBasics(Ipc, _game, data, m => _log.Information(m));
 
