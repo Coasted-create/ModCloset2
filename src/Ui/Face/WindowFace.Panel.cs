@@ -570,6 +570,8 @@ public sealed partial class WindowFace
             _                     => Loc.T("Fixed automatically."),
         };
         y = Text(y, result.Kind == FitChangeKind.Fill ? head : head + " " + Loc.F("{0} points moved, at most {1} mm.", result.Moved, MathF.Round(result.MostMm, 1)), true);
+        if (result.LearnedFrom.Count > 0)
+            y = Text(y, Loc.F("Learned from how {0} made the same sizes by hand.", string.Join(", ", result.LearnedFrom.Take(3))), false);
         if (result.Dropped > 0)
             y = Text(y, Loc.F("{0} faces deleted.", result.Dropped), false);
         if (result.Added > 0)

@@ -257,6 +257,7 @@ public sealed class FitChecker : IFitChecker
         var piece  = FitMesh.From(l.Model, l.Race);
         var others = FitMesh.From(l.Others, l.Race);
         var moves  = new Vector3[piece.Positions.Length];
+        IReadOnlyList<string> learnedFrom = Array.Empty<string>();
         if (kind == FitChangeKind.Port || kind == FitChangeKind.Auto && from is not null)
         {
             if (from is null)
@@ -264,8 +265,18 @@ public sealed class FitChecker : IFitChecker
             var old = ReadSource(from, l.Race, stop);
             if (old.Count == 0)
                 return FitChange.Refused("The body to port from could not be read.", from.ModFolder);
-            var to = FitMesh.From(l.Own.Concat(l.Others).ToList(), l.Race);
-            moves = FitFix.Port(piece, FitMesh.From(old, l.Race), to, stop);
+            var to      = FitMesh.From(l.Own.Concat(l.Others).ToList(), l.Race);
+            var oldBody = FitMesh.From(old, l.Race);
+            moves = FitFix.Port(piece, oldBody, to, stop);
+
+            // what hand-made ports between the same two sizes did beyond following the body
+            var examples = Examples(ask, l, from, oldBody, to, out learnedFrom, stop);
+            if (examples.Count > 0)
+            {
+                var extra = PortLearning.Apply(piece, examples, stop);
+                for (var i = 0; i < moves.Length; ++i)
+                    moves[i] += extra[i];
+            }
         }
 
         // then (or only) the fix, on the moved piece
@@ -339,7 +350,109 @@ public sealed class FitChecker : IFitChecker
             MostMm = most * 1000,
             Moved  = count,
             After  = Scan(l, moved, watch, stop),
+            LearnedFrom = learnedFrom,
         };
+    }
+
+    // ======== ports that learn ========
+
+    /// <summary>
+    /// What the hand-made ports among <see cref="FitAsk.PortExamples"/> teach for a port from <paramref name="from"/> to
+    /// the body you wear: a group with an option for each of the two sizes, giving the same mesh in two shapes.
+    /// </summary>
+    private static List<PortLearning.Example> Examples(FitAsk ask, Loaded l, FitBodySource from, FitMesh oldBody, FitMesh to,
+        out IReadOnlyList<string> names, CancellationToken stop)
+    {
+        var result = new List<PortLearning.Example>();
+        var used   = new List<string>();
+        names = used;
+        if (ask.PortExamples.Count == 0)
+            return result;
+        var fromSize = SizeOf(from.Label);
+        var toSize   = SizeOf(SizeYouWear(ask, l, to, stop));
+        if (fromSize.Length == 0 || toSize.Length == 0 || fromSize == toSize)
+            return result;
+        var body = BodyMods.In(from.Label.ToLowerInvariant()).FirstOrDefault();
+
+        foreach (var (name, folder) in ask.PortExamples.Take(16))
+        {
+            stop.ThrowIfCancellationRequested();
+            try
+            {
+                using var source = ModSource.Open(folder);
+                if (source is null)
+                    continue;
+                var def = ModDefinition.Read(source);
+                // a mod for another body teaches nothing about this one
+                var named = BodyMods.InAll(ModelChoice.TextsOf(def));
+                if (body is not null && named.Count > 0 && !named.Contains(body))
+                    continue;
+                var learned = false;
+                foreach (var g in def.Groups.Where(g => g.Type is "Single" or "Multi" or ""))
+                {
+                    var a = g.Options.FirstOrDefault(o => SizeOf(o.Name) == fromSize);
+                    var b = g.Options.FirstOrDefault(o => SizeOf(o.Name) == toSize);
+                    if (a is null || b is null)
+                        continue;
+                    var ma = ModelOf(source, def, g.Name, a.Name, ask.Socket, l.Race, l.Suffix);
+                    var mb = ModelOf(source, def, g.Name, b.Name, ask.Socket, l.Race, l.Suffix);
+                    if (ma is null || mb is null)
+                        continue;
+                    if (PortLearning.Learn(FitMesh.From(ma, l.Race), FitMesh.From(mb, l.Race), oldBody, to, stop) is { } example)
+                    {
+                        result.Add(example);
+                        learned = true;
+                    }
+                }
+
+                if (learned)
+                    used.Add(name);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // a mod that cannot be read teaches nothing
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary> The piece's model of a mod with one option of one group picked (null: none of the slot's own, or not readable). </summary>
+    private static ModelData? ModelOf(ModSource source, ModDefinition def, string group, string option, Socket socket, int race, string suffix)
+    {
+        var files  = new ModFiles(def.WithSettings(new Dictionary<string, List<string>> { [group] = new() { option } }));
+        var choice = ModelChoice.Choose(files, socket, race);
+        if (choice is null || !choice.Value.GamePath.EndsWith($"_{suffix}.mdl", StringComparison.Ordinal))
+            return null;
+        var local = files.Local(choice.Value.GamePath);
+        var bytes = local is null ? null : source.Read(local, MaxModelBytes);
+        return bytes is null ? null : MdlReader.TryRead(bytes, out _);
+    }
+
+    /// <summary> The label of the installed body size that is the body you wear ("" when none matches). </summary>
+    private static string SizeYouWear(FitAsk ask, Loaded l, FitMesh wearing, CancellationToken stop)
+    {
+        foreach (var s in Sources(ask, l.Race, l.Suffix, stop))
+        {
+            var mesh = FitMesh.From(ReadSource(s, l.Race, stop), l.Race);
+            if (SameShape(mesh, wearing))
+                return s.Label;
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary> Two bodies are the same when their points have the same count, middle and extent (to a millimetre). </summary>
+    private static bool SameShape(FitMesh a, FitMesh b)
+    {
+        if (a.Positions.Length != b.Positions.Length || a.Positions.Length == 0)
+            return false;
+        static (Vector3 Mid, Vector3 Min, Vector3 Max) Of(FitMesh m)
+            => (m.Positions.Aggregate(Vector3.Zero, (s, p) => s + p) / m.Positions.Length,
+                m.Positions.Aggregate(new Vector3(float.MaxValue), Vector3.Min), m.Positions.Aggregate(new Vector3(float.MinValue), Vector3.Max));
+        var (ma, la, ha) = Of(a);
+        var (mb, lb, hb) = Of(b);
+        return Vector3.Distance(ma, mb) < 0.001f && Vector3.Distance(la, lb) < 0.001f && Vector3.Distance(ha, hb) < 0.001f;
     }
 
     /// <summary> Closes the small holes of the piece over the gaps the check finds (plan phase 6). </summary>

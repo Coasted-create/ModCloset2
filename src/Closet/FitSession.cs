@@ -87,7 +87,30 @@ public sealed partial class ClosetSession
         _version++;
     }
 
-    private FitAsk FitAskOf(PartKey part, string folder, IReadOnlyDictionary<string, List<string>> options)
+    /// <summary>
+    /// Mods that offer a piece of the socket in two or more sizes in one group (hand-made ports a port learns from), the
+    /// piece's own mod first. At most 16.
+    /// </summary>
+    private IReadOnlyList<(string Name, string Folder)> PortExamplesFor(PartKey part)
+    {
+        var list = new List<(string, string)>();
+        foreach (var mod in _library.Parts.Select(p => p.Mod).DistinctBy(m => m.Directory, StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(m => string.Equals(m.Directory, part.Mod, StringComparison.OrdinalIgnoreCase) ? 0 : 1))
+        {
+            if (list.Count >= 16)
+                break;
+            if (mod.Facts is not { Folder.Length: > 0 } facts)
+                continue;
+            var sized = facts.Groups.Any(g => g.Options.Where(o => o.Sockets.Contains(part.Socket))
+                .Select(o => ModCloset2.Fit.FitChecker.SizeOf(o.Name)).Where(z => z.Length > 0).Distinct().Count() >= 2);
+            if (sized)
+                list.Add((mod.Name, facts.Folder));
+        }
+
+        return list;
+    }
+
+    private FitAsk FitAskOf(PartKey part, string folder, IReadOnlyDictionary<string, List<string>> options, bool examples = false)
     {
         IReadOnlyList<(string, string)> bodies = Array.Empty<(string, string)>();
         try
@@ -108,6 +131,7 @@ public sealed partial class ClosetSession
             Body      = FitBody,
             BodyMods  = bodies,
             Strictness = Strictness(),
+            PortExamples = examples ? PortExamplesFor(part) : Array.Empty<(string, string)>(),
         };
     }
 
@@ -208,7 +232,7 @@ public sealed partial class ClosetSession
             Kind  = kind,
             From  = fromLabel,
         };
-        var ask = FitAskOf(part, folder, options);
+        var ask = FitAskOf(part, folder, options, examples: kind is FitChangeKind.Port or FitChangeKind.Auto);
         job.Task   = Task.Run(() => work(checker, ask, job.Stop.Token), job.Stop.Token);
         _fitChange = job;
 

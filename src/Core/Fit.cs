@@ -104,6 +104,12 @@ public sealed class FitAsk
 
     /// <summary> Installed body mods (name, full folder path) the piece could be ported from. Empty: none offered. </summary>
     public IReadOnlyList<(string Name, string Folder)> BodyMods { get; init; } = Array.Empty<(string, string)>();
+
+    /// <summary>
+    /// Installed clothing mods that may offer a piece for two body sizes (options naming sizes): hand-made ports a port
+    /// learns from. Empty: none.
+    /// </summary>
+    public IReadOnlyList<(string Name, string Folder)> PortExamples { get; init; } = Array.Empty<(string, string)>();
 }
 
 /// <summary> One body a piece can be ported from: a body mod with the options that make one of its sizes. </summary>
@@ -155,6 +161,9 @@ public sealed class FitChange
 
     /// <summary> <see cref="FitChangeKind.Fill"/>: holes closed, and the triangles that close them. </summary>
     public int Holes { get; init; }
+
+    /// <summary> A port: the mods whose hand-made ports between the same two sizes it learned from. </summary>
+    public IReadOnlyList<string> LearnedFrom { get; init; } = Array.Empty<string>();
     public int Filled { get; init; }
 
     /// <summary> The check of the changed model on the body you wear. </summary>
