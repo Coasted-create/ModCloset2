@@ -18,7 +18,7 @@ public sealed class FitChecker : IFitChecker
     public const long MaxModelBytes = 64L << 20;
 
     public int Version
-        => 3;
+        => 4;
 
     /// <summary> The slots of the bare body, as their file names say, and the socket each is. </summary>
     public static readonly (string Suffix, Socket Socket)[] BodySlots =
