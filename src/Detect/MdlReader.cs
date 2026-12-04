@@ -54,7 +54,7 @@ public static class MdlReader
 
     // vertex element types and usages of the .mdl format
     private const byte Single1 = 0, Single2 = 1, Single3 = 2, Single4 = 3, UByte4 = 5, UByte4N = 8, Half2 = 13, Half4 = 14, UShort2 = 16, UShort4 = 17;
-    private const byte UsagePosition = 0, UsageWeights = 1, UsageBones = 2;
+    private const byte UsagePosition = 0, UsageWeights = 1, UsageBones = 2, UsageNormal = 3;
 
     private readonly record struct Element(byte Stream, byte Offset, byte Type, byte Usage);
 
@@ -87,7 +87,27 @@ public static class MdlReader
     }
 
     public static ModelData Read(byte[] b)
+        => Read(b, out _);
+
+    /// <summary> Where things are in a model file, for writing into a copy of it (see <c>Fit.MdlPatch</c>). </summary>
+    public sealed class Layout
     {
+        public int LodCount;
+        public uint[] VertexOffset = new uint[3];
+
+        /// <summary> Per level of detail: its first mesh and how many. </summary>
+        public (int First, int Count)[] LodMeshes = new (int, int)[3];
+
+        /// <summary> Per mesh: vertex count, per stream its offset (from the level's vertex data) and stride, and its position element. </summary>
+        public List<(int VertexCount, uint[] Offsets, byte[] Strides, (byte Stream, byte Offset, byte Type)? Position, (byte Stream, byte Offset, byte Type)? Normal)> Meshes = new();
+
+        /// <summary> Byte offset of the first of the header's bounding boxes (min xyzw, max xyzw), and how many follow (each 32 bytes). </summary>
+        public int BoundingBoxes;
+    }
+
+    public static ModelData Read(byte[] b, out Layout layout)
+    {
+        layout = new Layout();
         var m = new ModelData();
         var r = new Reader(b);
         m.Version = r.U32();
@@ -110,6 +130,8 @@ public static class MdlReader
             throw new InvalidDataException($"Unsupported model version 0x{m.Version:X}.");
         if (lodCount > 3)
             throw new InvalidDataException("Bad LOD count.");
+        layout.LodCount     = lodCount;
+        layout.VertexOffset = vertexOffset;
 
         var dataOffset = (long)HeaderSize + runtime + stack;
         if (dataOffset > b.Length)
@@ -197,6 +219,7 @@ public static class MdlReader
         {
             var meshIndex = r.U16();
             var count     = r.U16();
+            layout.LodMeshes[i] = (meshIndex, count);
             if (i == 0)
             {
                 lod0MeshIndex = meshIndex;
@@ -224,6 +247,15 @@ public static class MdlReader
             for (var k = 0; k < 3; ++k) me.Strides[k] = r.U8();
             r.U8(); // stream count
             meshes.Add(me);
+            if (i < declarations.Count)
+            {
+                var decl = declarations[i];
+                (byte, byte, byte)? Find(byte usage)
+                    => decl.FirstOrDefault(e => e.Usage == usage) is { Stream: < 3 } e && decl.Any(x => x.Usage == usage) ? (e.Stream, e.Offset, e.Type) : null;
+                layout.Meshes.Add((me.VertexCount, me.Offsets, me.Strides, Find(UsagePosition), Find(UsageNormal)));
+            }
+            else
+                layout.Meshes.Add((me.VertexCount, me.Offsets, me.Strides, null, null));
         }
 
         for (var i = 0; i < attributeCount; ++i)
@@ -287,6 +319,7 @@ public static class MdlReader
         r.Skip((int)Math.Min(boneMapBytes, int.MaxValue));
         var pad = r.U8();
         r.Skip(pad);
+        layout.BoundingBoxes = r.Position;
         for (var i = 0; i < 8; ++i)
             m.BoundingBox[i] = r.F32();
 

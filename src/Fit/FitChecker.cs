@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using ModCloset2.Core;
 using ModCloset2.Detect;
 using ModCloset2.Photo;
@@ -17,7 +18,7 @@ public sealed class FitChecker : IFitChecker
     public const long MaxModelBytes = 64L << 20;
 
     public int Version
-        => 1;
+        => 2;
 
     /// <summary> The slots of the bare body, as their file names say, and the socket each is. </summary>
     public static readonly (string Suffix, Socket Socket)[] BodySlots =
@@ -46,77 +47,370 @@ public sealed class FitChecker : IFitChecker
         }
     }
 
-    private FitReport CheckUnsafe(FitAsk ask, CancellationToken stop, Stopwatch watch)
+    /// <summary> What the check and the changes read: the piece's model and the body the player wears beside it. </summary>
+    private sealed class Loaded : IDisposable
+    {
+        public ModSource Source = null!;
+        public ModDefinition Def = null!;
+        public string Suffix = string.Empty;
+        public string GamePath = string.Empty;
+        public string Local = string.Empty;
+        public byte[] Bytes = Array.Empty<byte>();
+        public ModelData Model = null!;
+        public int Race;
+        public List<ModelData> Own = new();
+        public List<ModelData> Others = new();
+        public string BodyMod = string.Empty;
+
+        public void Dispose()
+            => Source.Dispose();
+    }
+
+    /// <summary> Reads what a check needs, or says why it cannot (the loaded part is null then). </summary>
+    private static (Loaded? Loaded, FitReport? Refusal) Load(FitAsk ask, CancellationToken stop)
     {
         var suffix = BodySlots.FirstOrDefault(s => s.Socket == ask.Socket).Suffix;
         if (suffix is null)
-            return FitReport.Refused("Only tops, gloves, legs and shoes can be checked.");
+            return (null, FitReport.Refused("Only tops, gloves, legs and shoes can be checked."));
         if (ask.Body is null)
-            return FitReport.Refused("Your body could not be read.");
+            return (null, FitReport.Refused("Your body could not be read."));
 
-        using var source = ModSource.Open(ask.ModFolder);
+        var source = ModSource.Open(ask.ModFolder);
         if (source is null)
-            return FitReport.Refused("The mod could not be opened.", ask.ModFolder);
-
-        var def = ModDefinition.Read(source);
-        if (ask.Options is { Count: > 0 })
-            def = def.WithSettings(ask.Options);
-        var files  = new ModFiles(def);
-        var choice = ModelChoice.Choose(files, ask.Socket, ask.Race);
-        if (choice is null)
-            return FitReport.Refused("The piece has no model of its own to check.");
-        if (!choice.Value.GamePath.EndsWith($"_{suffix}.mdl", StringComparison.Ordinal))
-            return FitReport.Refused("The piece is worn through another slot; only its own slot can be checked.", choice.Value.GamePath);
-
-        var local = files.Local(choice.Value.GamePath);
-        var bytes = local is null ? null : source.Read(local, MaxModelBytes);
-        if (bytes is null)
-            return FitReport.Refused("The piece's model could not be read.", choice.Value.GamePath);
-        var model = MdlReader.TryRead(bytes, out var why);
-        if (model is null)
-            return FitReport.Refused("The piece's model is damaged.", why);
-        stop.ThrowIfCancellationRequested();
-
-        var race = choice.Value.Race > 0 ? choice.Value.Race : ask.Race;
-        if (race <= 0)
-            return FitReport.Refused("The piece is not made for a race the check knows.");
-
-        // the body the player wears for the piece's race: the piece's own slot says where it must cover, the slots
-        // beside it are what is drawn next to it
-        var own     = new List<ModelData>();
-        var others  = new List<ModelData>();
-        var mods    = new List<string>();
-        foreach (var (s, _) in BodySlots)
+            return (null, FitReport.Refused("The mod could not be opened.", ask.ModFolder));
+        var loaded = new Loaded { Source = source, Suffix = suffix };
+        try
         {
-            if (ask.Body(BodyPath(race, s)) is not { } body)
-                continue;
-            if (MdlReader.TryRead(body.Bytes, out _) is not { } bm)
-                continue;
-            (s == suffix ? own : others).Add(bm);
-            mods.Add(body.Mod);
+            var def = ModDefinition.Read(source);
+            if (ask.Options is { Count: > 0 })
+                def = def.WithSettings(ask.Options);
+            loaded.Def = def;
+            var files  = new ModFiles(def);
+            var choice = ModelChoice.Choose(files, ask.Socket, ask.Race);
+            if (choice is null)
+                return Refuse(FitReport.Refused("The piece has no model of its own to check."));
+            if (!choice.Value.GamePath.EndsWith($"_{suffix}.mdl", StringComparison.Ordinal))
+                return Refuse(FitReport.Refused("The piece is worn through another slot; only its own slot can be checked.", choice.Value.GamePath));
+
+            var local = files.Local(choice.Value.GamePath);
+            var bytes = local is null ? null : source.Read(local, MaxModelBytes);
+            if (bytes is null)
+                return Refuse(FitReport.Refused("The piece's model could not be read.", choice.Value.GamePath));
+            var model = MdlReader.TryRead(bytes, out var why);
+            if (model is null)
+                return Refuse(FitReport.Refused("The piece's model is damaged.", why));
+            stop.ThrowIfCancellationRequested();
+
+            var race = choice.Value.Race > 0 ? choice.Value.Race : ask.Race;
+            if (race <= 0)
+                return Refuse(FitReport.Refused("The piece is not made for a race the check knows."));
+
+            // the body the player wears for the piece's race: the piece's own slot says where it must cover, the slots
+            // beside it are what is drawn next to it
+            var mods = new List<string>();
+            foreach (var (s, _) in BodySlots)
+            {
+                if (ask.Body(BodyPath(race, s)) is not { } body)
+                    continue;
+                if (MdlReader.TryRead(body.Bytes, out _) is not { } bm)
+                    continue;
+                (s == suffix ? loaded.Own : loaded.Others).Add(bm);
+                mods.Add(body.Mod);
+            }
+
+            if (loaded.Own.Count == 0)
+                return Refuse(FitReport.Refused("Your body has no model for this slot to check against.", BodyPath(race, suffix)));
+            stop.ThrowIfCancellationRequested();
+
+            loaded.GamePath = choice.Value.GamePath;
+            loaded.Local    = local!;
+            loaded.Bytes    = bytes;
+            loaded.Model    = model;
+            loaded.Race     = race;
+            loaded.BodyMod  = mods.Where(m => m.Length > 0).GroupBy(m => m).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? string.Empty;
+            return (loaded, null);
+        }
+        catch
+        {
+            loaded.Dispose();
+            throw;
         }
 
-        if (own.Count == 0)
-            return FitReport.Refused("Your body has no model for this slot to check against.", BodyPath(race, suffix));
-        stop.ThrowIfCancellationRequested();
+        (Loaded?, FitReport?) Refuse(FitReport r)
+        {
+            loaded.Dispose();
+            return (null, r);
+        }
+    }
 
-        var piece     = FitMesh.From(model, race);
-        var ownBody   = FitMesh.From(own, race);
-        var otherBody = FitMesh.From(others, race);
-        var problems  = FitScan.Run(piece, ownBody, otherBody, FitTuning.Default, stop);
-        var bodyMod   = mods.Where(m => m.Length > 0).GroupBy(m => m).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? string.Empty;
-
+    private FitReport CheckUnsafe(FitAsk ask, CancellationToken stop, Stopwatch watch)
+    {
+        var (loaded, refusal) = Load(ask, stop);
+        if (loaded is null)
+            return refusal!;
+        using var l = loaded;
+        var report  = Scan(l, l.Model, watch, stop);
+        var sources = Sources(ask, l.Race, l.Suffix, stop);
         return new FitReport
         {
-            ModelGamePath = choice.Value.GamePath,
-            Race          = race,
-            GameBody      = bodyMod.Length == 0,
-            BodyMod       = bodyMod,
-            MadeFor       = BodyMods.InAll(ModelChoice.TextsOf(def)),
+            ModelGamePath = report.ModelGamePath,
+            Race          = report.Race,
+            GameBody      = report.GameBody,
+            BodyMod       = report.BodyMod,
+            MadeFor       = report.MadeFor,
+            Problems      = report.Problems,
+            PiecePoints   = report.PiecePoints,
+            BodyPoints    = report.BodyPoints,
+            Milliseconds  = watch.Elapsed.TotalMilliseconds,
+            Sources       = sources,
+            Guess         = GuessSource(sources, l.Def),
+        };
+    }
+
+    private static FitReport Scan(Loaded l, ModelData model, Stopwatch watch, CancellationToken stop)
+    {
+        var piece     = FitMesh.From(model, l.Race);
+        var ownBody   = FitMesh.From(l.Own, l.Race);
+        var otherBody = FitMesh.From(l.Others, l.Race);
+        var problems  = FitScan.Run(piece, ownBody, otherBody, FitTuning.Default, stop);
+        return new FitReport
+        {
+            ModelGamePath = l.GamePath,
+            Race          = l.Race,
+            GameBody      = l.BodyMod.Length == 0,
+            BodyMod       = l.BodyMod,
+            MadeFor       = BodyMods.InAll(ModelChoice.TextsOf(l.Def)),
             Problems      = problems,
             PiecePoints   = piece.Positions.Length,
             BodyPoints    = ownBody.Positions.Length + otherBody.Positions.Length,
             Milliseconds  = watch.Elapsed.TotalMilliseconds,
         };
+    }
+
+    // ======== changes (plan phases 2 and 3) ========
+
+    public FitChange Change(FitAsk ask, FitChangeKind kind, FitBodySource? from, CancellationToken stop)
+    {
+        try
+        {
+            return ChangeUnsafe(ask, kind, from, stop);
+        }
+        catch (OperationCanceledException)
+        {
+            return FitChange.Refused("The change was stopped.");
+        }
+        catch (InvalidDataException ex)
+        {
+            return FitChange.Refused("The piece's model cannot be changed.", ex.Message);
+        }
+        catch (Exception ex)
+        {
+            return FitChange.Refused("The change failed.", ex.ToString());
+        }
+    }
+
+    private FitChange ChangeUnsafe(FitAsk ask, FitChangeKind kind, FitBodySource? from, CancellationToken stop)
+    {
+        var watch = Stopwatch.StartNew();
+        var (loaded, refusal) = Load(ask, stop);
+        if (loaded is null)
+            return FitChange.Refused(refusal!.Problem, refusal.Detail);
+        using var l = loaded;
+
+        var piece  = FitMesh.From(l.Model, l.Race);
+        var others = FitMesh.From(l.Others, l.Race);
+        var moves  = new Vector3[piece.Positions.Length];
+        if (kind == FitChangeKind.Port)
+        {
+            if (from is null)
+                return FitChange.Refused("Pick the body the piece is made for.");
+            var old = ReadSource(from, l.Race, stop);
+            if (old.Count == 0)
+                return FitChange.Refused("The body to port from could not be read.", from.ModFolder);
+            var to = FitMesh.From(l.Own.Concat(l.Others).ToList(), l.Race);
+            moves = FitFix.Port(piece, FitMesh.From(old, l.Race), to, stop);
+        }
+
+        // then (or only) the fix, on the moved piece
+        var field = new DisplacementField(piece, moves);
+        var bytes = moves.Any(m => m != Vector3.Zero) ? MdlPatch.Move(l.Bytes, field.Move) : l.Bytes;
+        var moved = MdlReader.TryRead(bytes, out var why);
+        if (moved is null)
+            return FitChange.Refused("The piece's model cannot be changed.", why);
+        stop.ThrowIfCancellationRequested();
+
+        var movedPiece = FitMesh.From(moved, l.Race);
+        var fix        = FitFix.Fix(movedPiece, others, FitTuning.Default, stop);
+        if (fix.Any(m => m != Vector3.Zero))
+        {
+            var second = new DisplacementField(movedPiece, fix);
+            bytes = MdlPatch.Move(bytes, second.Move);
+            moved = MdlReader.TryRead(bytes, out why);
+            if (moved is null)
+                return FitChange.Refused("The piece's model cannot be changed.", why);
+        }
+
+        // how far each point went, all in all
+        var after = FitMesh.From(moved, l.Race);
+        var most  = 0f;
+        var count = 0;
+        if (after.Positions.Length == piece.Positions.Length)
+            for (var i = 0; i < piece.Positions.Length; ++i)
+            {
+                var d = Vector3.Distance(piece.Positions[i], after.Positions[i]);
+                most = MathF.Max(most, d);
+                if (d > 0.0005f)
+                    ++count;
+            }
+
+        if (count == 0)
+            return FitChange.Refused(kind == FitChangeKind.Fix ? "Nothing to fix automatically here." : "Porting changes nothing here.");
+
+        return new FitChange
+        {
+            Kind   = kind,
+            From   = from?.Label ?? string.Empty,
+            Local  = l.Local,
+            Bytes  = bytes,
+            MostMm = most * 1000,
+            Moved  = count,
+            After  = Scan(l, moved, watch, stop),
+        };
+    }
+
+    // ======== bodies to port from ========
+
+    /// <summary>
+    /// Each size of each body mod given: the options of a group that change the body's model of the piece's slot make
+    /// the sizes ("Rue S", "Rue M"); a mod with no such group is one body. At most 24 in all.
+    /// </summary>
+    public static List<FitBodySource> Sources(FitAsk ask, int race, string suffix, CancellationToken stop)
+    {
+        var list = new List<FitBodySource>();
+        var path = BodyPath(race, suffix);
+        foreach (var (name, folder) in ask.BodyMods)
+        {
+            stop.ThrowIfCancellationRequested();
+            if (list.Count >= 24)
+                break;
+            try
+            {
+                using var source = ModSource.Open(folder);
+                if (source is null)
+                    continue;
+                var def   = ModDefinition.Read(source);
+                var files = new ModFiles(def);
+                if (!files.GamePaths.Contains(path))
+                    continue;
+
+                var seen  = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var added = 0;
+                foreach (var g in def.Groups.Where(g => g.Type is "Single" or "Multi" or ""))
+                    foreach (var o in g.Options)
+                    {
+                        if (!o.Files.Any(f => f.GamePath == path && f.LocalPath.Length > 0))
+                            continue;
+                        var options = new Dictionary<string, List<string>> { [g.Name] = new() { o.Name } };
+                        var local   = new ModFiles(def.WithSettings(options)).Local(path);
+                        if (local is null || !seen.Add(local))
+                            continue;
+                        list.Add(new FitBodySource(Label(name, o.Name), folder, options));
+                        ++added;
+                    }
+
+                if (added == 0 && files.Local(path) is not null)
+                    list.Add(new FitBodySource(name, folder, new Dictionary<string, List<string>>()));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // a body mod that cannot be read is simply not offered
+            }
+        }
+
+        return list;
+    }
+
+    /// <summary> "Rue" + "Rue L" → "Rue L"; "Rue" + "Large" → "Rue · Large". </summary>
+    private static string Label(string mod, string option)
+    {
+        option = option.Trim();
+        var body = BodyMods.NamedAfter(mod);
+        if (option.Length == 0)
+            return mod;
+        if (body is not null && BodyMods.In(option).Contains(body))
+            return option;
+        return $"{body ?? mod} · {option}";
+    }
+
+    /// <summary> The source whose body and size the piece's names name ("Rue L" in an option or the mod's name), else -1. </summary>
+    public static int GuessSource(IReadOnlyList<FitBodySource> sources, ModDefinition def)
+    {
+        if (sources.Count == 0)
+            return -1;
+        var texts = ModelChoice.TextsOf(def).Select(t => t.ToLowerInvariant()).ToList();
+        var bodies = BodyMods.InAll(texts);
+        var best = -1;
+        var bestScore = 0;
+        for (var i = 0; i < sources.Count; ++i)
+        {
+            var label = sources[i].Label.ToLowerInvariant();
+            var score = 0;
+            if (BodyMods.In(label).Any(bodies.Contains))
+                score += 2;
+            var size = SizeOf(label);
+            if (size.Length > 0 && texts.Any(t => SizeOf(t) == size))
+                score += 1;
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best      = i;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary> The size a text names ("rue l" → "l", "rueL" → "l", "medium" → "m"), else "". </summary>
+    public static string SizeOf(string text)
+    {
+        foreach (var w in System.Text.RegularExpressions.Regex.Split(text.ToLowerInvariant(), "[^a-z0-9]+"))
+        {
+            switch (w)
+            {
+                case "s" or "small": return "s";
+                case "m" or "medium": return "m";
+                case "l" or "large": return "l";
+                case "xl": return "xl";
+            }
+
+            if (BodyMods.Of(w) is not null)
+                foreach (var s in new[] { "xl", "s", "m", "l" })
+                    if (w.EndsWith(s, StringComparison.Ordinal) && BodyMods.Of(w[..^s.Length]) is not null)
+                        return s;
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary> The four slots of a body mod with a size's options, as models. </summary>
+    private static List<ModelData> ReadSource(FitBodySource from, int race, CancellationToken stop)
+    {
+        var list = new List<ModelData>();
+        using var source = ModSource.Open(from.ModFolder);
+        if (source is null)
+            return list;
+        var def   = ModDefinition.Read(source);
+        if (from.Options.Count > 0)
+            def = def.WithSettings(from.Options);
+        var files = new ModFiles(def);
+        foreach (var (s, _) in BodySlots)
+        {
+            stop.ThrowIfCancellationRequested();
+            if (files.Local(BodyPath(race, s)) is { } local && source.Read(local, MaxModelBytes) is { } bytes
+             && MdlReader.TryRead(bytes, out _) is { } m)
+                list.Add(m);
+        }
+
+        return list;
     }
 }

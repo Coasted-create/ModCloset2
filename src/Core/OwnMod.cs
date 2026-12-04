@@ -129,6 +129,15 @@ public sealed class OwnModWrite
 
     /// <summary> "Mod Closet 2 0.4.0", for the note inside the new mod. </summary>
     public string MadeBy { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Files of the copy written with these bytes instead of the old mod's (a ported or fixed model), by their path in
+    /// the mod's folder (forward slashes, any case). Empty for a plain copy.
+    /// </summary>
+    public IReadOnlyDictionary<string, byte[]> Replace { get; init; } = new Dictionary<string, byte[]>();
+
+    /// <summary> A sentence for the top of the copy's description that says what was changed ("" for a plain copy). </summary>
+    public string Changed { get; init; } = string.Empty;
 }
 
 /// <summary>

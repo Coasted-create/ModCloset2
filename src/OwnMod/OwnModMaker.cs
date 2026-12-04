@@ -72,12 +72,16 @@ public sealed class OwnModMaker : IOwnModMaker
         try
         {
             Directory.CreateDirectory(temp);
-            var done = 0;
+            var done    = 0;
+            var replace = how.Replace.ToDictionary(kv => ModSource.Normalize(kv.Key), kv => kv.Value, StringComparer.OrdinalIgnoreCase);
             progress?.Invoke(0, d.Copy.Count);
             foreach (var file in d.Copy)
             {
                 stop.ThrowIfCancellationRequested();
-                CopyOne(d, file, temp, stop);
+                if (replace.TryGetValue(file.Relative, out var bytes))
+                    WriteOne(file, bytes, temp);
+                else
+                    CopyOne(d, file, temp, stop);
                 ++done;
                 progress?.Invoke(done, d.Copy.Count);
                 AfterFile?.Invoke(done);
@@ -85,7 +89,7 @@ public sealed class OwnModMaker : IOwnModMaker
 
             stop.ThrowIfCancellationRequested();
             // meta.json last: a temporary folder left by a crash holds no meta.json, so Penumbra never takes it for a mod.
-            var meta = NewMeta(d, name, how.Piece);
+            var meta = NewMeta(d, name, how.Piece, how.Changed);
             foreach (var (fileName, node) in SettingsFiles(d, meta).Where(f => f.Name != "meta.json"))
                 Save(Path.Combine(temp, fileName), node);
             Save(Path.Combine(temp, "mod-closet.json"), Note(d, how));
@@ -170,6 +174,17 @@ public sealed class OwnModMaker : IOwnModMaker
 
         if (total != file.Length)
             throw Changed();
+    }
+
+    /// <summary> A file of the copy with new contents (a changed model): written whole, never read from the old mod. </summary>
+    private static void WriteOne(CopiedFile file, byte[] bytes, string temp)
+    {
+        var target = Path.GetFullPath(Path.Combine(temp, file.Relative.Replace('/', Path.DirectorySeparatorChar)));
+        if (!ModSource.IsSafe(file.Relative) || !target.StartsWith(temp + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new OwnModException(Loc.T("The mod names a file outside its own folder. Nothing was changed."));
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        output.Write(bytes);
     }
 
     /// <summary> How long a temporary folder must have been untouched before a later write removes it as left over. </summary>
@@ -269,7 +284,7 @@ public sealed class OwnModMaker : IOwnModMaker
     /// description, the tag "Mod Closet", and a new identity where the mod has one. Author, website, version and every
     /// other field stay as they are.
     /// </summary>
-    private static JsonObject NewMeta(OwnModDetails d, string name, string piece)
+    private static JsonObject NewMeta(OwnModDetails d, string name, string piece, string changed = "")
     {
         var meta = (JsonObject)d.Meta.DeepClone();
         meta["Name"] = name;
@@ -284,6 +299,8 @@ public sealed class OwnModMaker : IOwnModMaker
             _ => Loc.F("{0} from “{1}” by {2}, copied out with Mod Closet for my own use. Everything in it is the author's work.",
                 piece.Length > 0 ? piece : name, d.ModName, author),
         };
+        if (changed.Length > 0)
+            line = changed + " " + line;
         var old = OwnModPlanner.Str(meta["Description"]);
         meta["Description"] = old.Length > 0 ? line + "\n\n" + old : line;
 
@@ -311,6 +328,8 @@ public sealed class OwnModMaker : IOwnModMaker
             ["Slots"]      = new JsonArray(d.Sockets.Select(s => (JsonNode)s.ToString()).ToArray()),
             ["ToHand"]     = d.ToHand.ToString(),
             ["Files"]      = d.Copy.Count,
+            ["Changed"]    = new JsonArray(how.Replace.Keys.Select(k => (JsonNode)k).ToArray()),
+            ["What"]       = how.Changed,
         };
 
     private static void Save(string path, JsonNode node)

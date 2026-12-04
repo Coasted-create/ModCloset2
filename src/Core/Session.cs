@@ -472,6 +472,18 @@ public interface IClosetSession
 
     /// <summary> Forgets the piece's fit answer, so the next <see cref="Fit"/> checks it again. </summary>
     void CheckFitAgain(PartKey part) { }
+
+    /// <summary> Works out the automatic fix of a piece's fit (shown in <see cref="FitView.Change"/>; nothing is written). </summary>
+    void FixFit(PartKey part) { }
+
+    /// <summary> Works out the piece ported from one of the bodies its check offers (an index into <see cref="FitReport.Sources"/>). </summary>
+    void PortFit(PartKey part, int source) { }
+
+    /// <summary> Saves the worked-out change as a new mod beside the original (the original stays as it is). </summary>
+    void SaveFitChange(PartKey part) { }
+
+    /// <summary> Forgets the worked-out change. </summary>
+    void DropFitChange(PartKey part) { }
     void Rescan();
 
     /// <summary> Writes the census file (what the mods contain, for tuning the detection) and reports where it is in Status. </summary>

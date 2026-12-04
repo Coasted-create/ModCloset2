@@ -1,0 +1,132 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using ModCloset2.Detect;
+
+namespace ModCloset2.Fit;
+
+// Pure code (no game, no Dalamud). Linked into tests/FitTests.
+
+/// <summary>
+/// Writes moved vertices into a copy of a model file (plan phase 2). The copy is the original byte for byte except the
+/// positions (and normals, when asked) of the vertices and the model's bounding boxes: no triangle, material, bone or
+/// shape is added or taken away, so whatever the game reads of the file stays as the mod's author made it. Every level
+/// of detail is moved, and the vertices that shape keys swap in with them (they are vertices of the same meshes).
+/// </summary>
+public static class MdlPatch
+{
+    private const byte Single3 = 2, Single4 = 3, Half4 = 14;
+
+    /// <summary>
+    /// A copy of <paramref name="mdl"/> with every vertex at <paramref name="move"/>(its position). Normals are turned by
+    /// <paramref name="turn"/>(position, normal) when given. Throws <see cref="InvalidDataException"/> on a damaged file or
+    /// a position type it cannot write.
+    /// </summary>
+    public static byte[] Move(byte[] mdl, Func<Vector3, Vector3> move, Func<Vector3, Vector3, Vector3>? turn = null)
+    {
+        MdlReader.Read(mdl, out var layout);
+        var copy = (byte[])mdl.Clone();
+        var min  = new Vector3(float.MaxValue);
+        var max  = new Vector3(float.MinValue);
+        var any  = false;
+
+        for (var lod = 0; lod < layout.LodCount; ++lod)
+        {
+            var (first, count) = layout.LodMeshes[lod];
+            for (var mi = first; mi < first + count && mi < layout.Meshes.Count; ++mi)
+            {
+                var mesh = layout.Meshes[mi];
+                if (mesh.Position is not { } pe)
+                    continue;
+                for (var v = 0; v < mesh.VertexCount; ++v)
+                {
+                    var at = (long)layout.VertexOffset[lod] + mesh.Offsets[pe.Stream] + (long)v * mesh.Strides[pe.Stream] + pe.Offset;
+                    var p  = ReadVector(mdl, at, pe.Type);
+                    var q  = move(p);
+                    if (!float.IsFinite(q.X) || !float.IsFinite(q.Y) || !float.IsFinite(q.Z))
+                        q = p;
+                    WriteVector(copy, at, pe.Type, q);
+                    min = Vector3.Min(min, q);
+                    max = Vector3.Max(max, q);
+                    any = true;
+
+                    if (turn is not null && mesh.Normal is { } ne)
+                    {
+                        var nat = (long)layout.VertexOffset[lod] + mesh.Offsets[ne.Stream] + (long)v * mesh.Strides[ne.Stream] + ne.Offset;
+                        if (ne.Type is Single3 or Single4 or Half4)
+                        {
+                            var n = turn(p, ReadVector(mdl, nat, ne.Type));
+                            if (n.LengthSquared() > 0 && float.IsFinite(n.X))
+                                WriteVector(copy, nat, ne.Type, Vector3.Normalize(n));
+                        }
+                    }
+                }
+            }
+        }
+
+        // the model's own box and the box of its meshes grow (never shrink) to hold what moved
+        if (any)
+            for (var box = 0; box < 2; ++box)
+            {
+                var at = layout.BoundingBoxes + box * 32;
+                if (at + 32 > copy.Length)
+                    break;
+                var oldMin = new Vector3(F(copy, at), F(copy, at + 4), F(copy, at + 8));
+                var oldMax = new Vector3(F(copy, at + 16), F(copy, at + 20), F(copy, at + 24));
+                var nMin   = Vector3.Min(oldMin, min);
+                var nMax   = Vector3.Max(oldMax, max);
+                W(copy, at, nMin.X);
+                W(copy, at + 4, nMin.Y);
+                W(copy, at + 8, nMin.Z);
+                W(copy, at + 16, nMax.X);
+                W(copy, at + 20, nMax.Y);
+                W(copy, at + 24, nMax.Z);
+            }
+
+        return copy;
+    }
+
+    private static Vector3 ReadVector(byte[] b, long at, byte type)
+    {
+        Check(b, at, type);
+        var s = b.AsSpan((int)at);
+        return type switch
+        {
+            Single3 or Single4 => new Vector3(BinaryPrimitives.ReadSingleLittleEndian(s), BinaryPrimitives.ReadSingleLittleEndian(s[4..]), BinaryPrimitives.ReadSingleLittleEndian(s[8..])),
+            _ => new Vector3((float)BitConverter.UInt16BitsToHalf(BinaryPrimitives.ReadUInt16LittleEndian(s)),
+                (float)BitConverter.UInt16BitsToHalf(BinaryPrimitives.ReadUInt16LittleEndian(s[2..])),
+                (float)BitConverter.UInt16BitsToHalf(BinaryPrimitives.ReadUInt16LittleEndian(s[4..]))),
+        };
+    }
+
+    private static void WriteVector(byte[] b, long at, byte type, Vector3 v)
+    {
+        Check(b, at, type);
+        var s = b.AsSpan((int)at);
+        if (type is Single3 or Single4)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(s, v.X);
+            BinaryPrimitives.WriteSingleLittleEndian(s[4..], v.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(s[8..], v.Z);
+            return;
+        }
+
+        BinaryPrimitives.WriteUInt16LittleEndian(s, BitConverter.HalfToUInt16Bits((Half)v.X));
+        BinaryPrimitives.WriteUInt16LittleEndian(s[2..], BitConverter.HalfToUInt16Bits((Half)v.Y));
+        BinaryPrimitives.WriteUInt16LittleEndian(s[4..], BitConverter.HalfToUInt16Bits((Half)v.Z));
+    }
+
+    private static void Check(byte[] b, long at, byte type)
+    {
+        if (type is not (Single3 or Single4 or Half4))
+            throw new InvalidDataException("The model stores its vertices in a way that cannot be changed.");
+        var size = type is Half4 ? 6 : 12;
+        if (at < 0 || at + size > b.Length)
+            throw new InvalidDataException("The model file is cut off.");
+    }
+
+    private static float F(byte[] b, int at)
+        => BinaryPrimitives.ReadSingleLittleEndian(b.AsSpan(at));
+
+    private static void W(byte[] b, int at, float v)
+        => BinaryPrimitives.WriteSingleLittleEndian(b.AsSpan(at), v);
+}

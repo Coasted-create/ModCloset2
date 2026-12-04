@@ -54,6 +54,15 @@ public sealed class FitReport
 
     public double Milliseconds { get; init; }
 
+    /// <summary>
+    /// The bodies the piece could be ported from (plan phase 3): each size of each body mod installed for the piece's race
+    /// ("Rue M"), as the body mods' options make them. Empty when there are none.
+    /// </summary>
+    public IReadOnlyList<FitBodySource> Sources { get; init; } = Array.Empty<FitBodySource>();
+
+    /// <summary> The source the piece is most likely made for, as its names say (an index into <see cref="Sources"/>), or -1. </summary>
+    public int Guess { get; init; } = -1;
+
     public bool Checked
         => Problem.Length == 0;
 
@@ -80,6 +89,53 @@ public sealed class FitAsk
     /// game's own). Null when nothing can be read. Called on the checker's thread; must be safe there.
     /// </summary>
     public Func<string, (byte[] Bytes, string Mod)?>? Body { get; init; }
+
+    /// <summary> Installed body mods (name, full folder path) the piece could be ported from. Empty: none offered. </summary>
+    public IReadOnlyList<(string Name, string Folder)> BodyMods { get; init; } = Array.Empty<(string, string)>();
+}
+
+/// <summary> One body a piece can be ported from: a body mod with the options that make one of its sizes. </summary>
+/// <param name="Label"> For the user ("Rue M", "TBSE"). </param>
+public sealed record FitBodySource(string Label, string ModFolder, IReadOnlyDictionary<string, List<string>> Options);
+
+/// <summary> What the fit check can change in a piece's model. </summary>
+public enum FitChangeKind : byte
+{
+    /// <summary> Push the piece out where the body shows through and pull seams that stand off onto the body (phase 2). </summary>
+    Fix,
+
+    /// <summary> Move the piece from the body it was made for to the body you wear, then fix what is left (phase 3). </summary>
+    Port,
+}
+
+/// <summary> A changed model of a piece, not yet written anywhere, and how it fits after the change. </summary>
+public sealed class FitChange
+{
+    /// <summary> Why there is none: one translated-later sentence ("" when there is one). </summary>
+    public string Problem { get; init; } = string.Empty;
+    public string Detail { get; init; } = string.Empty;
+
+    public FitChangeKind Kind { get; init; }
+
+    /// <summary> <see cref="FitChangeKind.Port"/>: the body it was ported from ("Rue M"). </summary>
+    public string From { get; init; } = string.Empty;
+
+    /// <summary> The model's path in the mod's folder, and the changed file. </summary>
+    public string Local { get; init; } = string.Empty;
+    public byte[] Bytes { get; init; } = Array.Empty<byte>();
+
+    /// <summary> How far the piece moved at most (millimetres), and how many of its points moved more than half a millimetre. </summary>
+    public float MostMm { get; init; }
+    public int Moved { get; init; }
+
+    /// <summary> The check of the changed model on the body you wear. </summary>
+    public FitReport After { get; init; } = new();
+
+    public bool Done
+        => Problem.Length == 0;
+
+    public static FitChange Refused(string problem, string detail = "")
+        => new() { Problem = problem, Detail = detail };
 }
 
 /// <summary>
@@ -96,6 +152,10 @@ public interface IFitChecker
         => socket is Socket.Body or Socket.Hands or Socket.Legs or Socket.Feet;
 
     FitReport Check(FitAsk ask, CancellationToken stop);
+
+    /// <summary> Works out a changed model of the piece (nothing is written). <paramref name="from"/> for a port. Never throws. </summary>
+    FitChange Change(FitAsk ask, FitChangeKind kind, FitBodySource? from, CancellationToken stop)
+        => FitChange.Refused("This change is not available.");
 }
 
 /// <summary> Where the fit check of a piece stands. </summary>
@@ -110,5 +170,11 @@ public enum FitState : byte
 /// <summary> What a face shows about how a piece fits: the state and, when done, the answer. </summary>
 public readonly record struct FitView(FitState State, FitReport? Report)
 {
+    /// <summary> A change being worked out or done for the piece (null: none asked for). </summary>
+    public FitChangeView? Change { get; init; }
+
     public static readonly FitView None = new(FitState.None, null);
 }
+
+/// <summary> A change of a piece's model the user asked for: working, or done (then it can be saved as a new mod). </summary>
+public sealed record FitChangeView(FitChangeKind Kind, string From, bool Working, FitChange? Result, bool Saving);

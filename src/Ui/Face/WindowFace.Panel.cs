@@ -347,7 +347,7 @@ public sealed partial class WindowFace
 
         // how it fits the body you wear (tops, gloves, legs and shoes): checked in the background when the panel shows it
         if (_s.Fit(wearing.Key) is { State: not FitState.None } fit)
-            y = FitBlock(x, y, w, fit, draw);
+            y = FitBlock(x, y, w, wearing.Key, fit, draw);
 
         // nothing to choose in this mod: one quiet line says so (the colours above still work)
         if (wearing.Options.Count == 0 && wearing.Versions <= 1 && _s.SlotsOf(wearing.Key).Count == 0)
@@ -395,7 +395,7 @@ public sealed partial class WindowFace
     }
 
     /// <summary> The fit block: a heading naming the body, then one line per problem found (or why there is no answer). </summary>
-    private float FitBlock(float x, float y, float w, FitView fit, bool draw)
+    private float FitBlock(float x, float y, float w, PartKey part, FitView fit, bool draw)
     {
         var report = fit.Report;
         var body   = report is null ? string.Empty : report.GameBody ? Loc.T("the game's body") : report.BodyMod;
@@ -436,9 +436,124 @@ public sealed partial class WindowFace
                     Painter.TextIn(_c, new Rect(x, y + P(2), w, _c.LineHeight(Theme.Small)), line, Theme.Small, Theme.Muted);
                 y += _c.LineHeight(Theme.Small) + P(2);
             }
+
+            y = FitChangeBlock(x, y + P(8), w, part, report, fit.Change, draw);
         }
 
         return y + P(16);
+    }
+
+    /// <summary>
+    /// What can be changed about the fit (plan phases 2 and 3): the automatic fix and the ports from the bodies installed;
+    /// while one is worked out, that it is; when it is, how the piece fits after it, saved as a new mod or dropped.
+    /// </summary>
+    private float FitChangeBlock(float x, float y, float w, PartKey part, FitReport report, FitChangeView? change, bool draw)
+    {
+        var lh = _c.LineHeight(Theme.Caption);
+        float Text(float yy, string text, bool strong)
+        {
+            foreach (var line in Painter.Wrap(_c, text, w, Theme.Caption))
+            {
+                if (draw)
+                    Painter.TextIn(_c, new Rect(x, yy, w, lh), line, Theme.Caption, strong ? Theme.Text : Theme.Muted);
+                yy += lh + P(2);
+            }
+
+            return yy;
+        }
+
+        // buttons side by side, wrapping: the one clicked, or -1
+        int Buttons(ref float yy, IReadOnlyList<(string Id, string Label, ButtonKind Kind, bool On)> list)
+        {
+            var clicked = -1;
+            var bx      = x;
+            var h       = P(30);
+            for (var i = 0; i < list.Count; ++i)
+            {
+                var (id, label, kind, on) = list[i];
+                var style = kind == ButtonKind.Primary ? Theme.BodyBold : Theme.Body;
+                var bw    = MathF.Min(w, Painter.ButtonWidth(_c, label, style, P(12)));
+                if (bx > x && bx + bw > x + w)
+                {
+                    bx =  x;
+                    yy += h + P(6);
+                }
+
+                var box = new Rect(bx, yy, bw, h);
+                Stats.Places[id] = box;
+                if (draw && Painter.Button(_ui, id, box, label, kind, on, style).Clicked && on)
+                    clicked = i;
+                bx += bw + P(6);
+            }
+
+            yy += list.Count > 0 ? h + P(6) : 0;
+            return clicked;
+        }
+
+        if (change is null)
+        {
+            var fixable = report.Problems.Any(p => p.Kind is FitProblemKind.BodyShowsThrough or FitProblemKind.SeamGap);
+            if (fixable && Buttons(ref y, new[] { ("fit-fix", Loc.T("Fix automatically"), ButtonKind.Outline, true) }) == 0)
+                _s.FixFit(part);
+
+            if (report.Sources.Count > 0)
+            {
+                y = Text(y + P(2), Loc.T("Port it to your body from the body it is made for:"), false);
+                var order = Enumerable.Range(0, report.Sources.Count).OrderBy(i => i == report.Guess ? 0 : 1).Take(8).ToList();
+                var list  = order.Select(i => ("fit-port/" + i, report.Sources[i].Label, i == report.Guess ? ButtonKind.Primary : ButtonKind.Outline, true)).ToList();
+                var hit   = Buttons(ref y, list);
+                if (hit >= 0)
+                    _s.PortFit(part, order[hit]);
+            }
+
+            return y;
+        }
+
+        if (change.Working)
+        {
+            y = Text(y, change.Kind == FitChangeKind.Port ? Loc.F("Porting it from {0}…", change.From) : Loc.T("Working out the fix…"), false);
+            if (Buttons(ref y, new[] { ("fit-change-stop", Loc.T("Stop"), ButtonKind.Quiet, true) }) == 0)
+                _s.DropFitChange(part);
+            return y;
+        }
+
+        if (change.Result is not { } result)
+            return y;
+        if (!result.Done)
+        {
+            y = Text(y, Loc.T(result.Problem), true);
+            if (Buttons(ref y, new[] { ("fit-change-ok", Loc.T("OK"), ButtonKind.Quiet, true) }) == 0)
+                _s.DropFitChange(part);
+            return y;
+        }
+
+        var head = result.Kind == FitChangeKind.Port ? Loc.F("Ported from {0}.", change.From) : Loc.T("Fixed automatically.");
+        y = Text(y, head + " " + Loc.F("{0} points moved, at most {1} mm.", result.Moved, MathF.Round(result.MostMm, 1)), true);
+        var after = result.After;
+        if (!after.Checked)
+            y = Text(y, Loc.T(after.Problem), false);
+        else if (after.Problems.Count == 0)
+            y = Text(y, Loc.T("After the change: no clipping or gaps found."), false);
+        else
+        {
+            y = Text(y, Loc.F("After the change: {0} places left (before: {1}).", after.Problems.Count, report.Problems.Count), false);
+            foreach (var p in after.Problems.Take(4))
+                y = Text(y, FitLine(p), false);
+        }
+
+        y = Text(y + P(2), Loc.T("Nothing is written until you save it. The original mod stays as it is."), false);
+        var buttons = new[]
+        {
+            ("fit-change-save", change.Saving ? Loc.T("Saving…") : Loc.T("Save as a new mod"), ButtonKind.Primary, !change.Saving),
+            ("fit-change-drop", Loc.T("Undo"), ButtonKind.Quiet, !change.Saving),
+        };
+        switch (Buttons(ref y, buttons))
+        {
+            case 0: _s.SaveFitChange(part); break;
+            case 1: _s.DropFitChange(part); break;
+        }
+
+        return y;
     }
 
     /// <summary> One problem as a line: what, where, how much. </summary>

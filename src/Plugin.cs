@@ -129,6 +129,14 @@ public sealed class Plugin : IDalamudPlugin
             Session.FitChecker   = new ModCloset2.Fit.FitChecker();
             Session.FitBody      = _fitBodies.Read;
             Session.FitBodyStamp = () => _fitBodies.Stamp;
+            Session.FitBodyMods  = () =>
+            {
+                var root = Ipc.ModDirectory();
+                if (root.Length == 0)
+                    return Array.Empty<(string, string)>();
+                return Ipc.ModList().Where(m => ModCloset2.Detect.BodyMods.NamedAfter(m.Value) is not null)
+                    .Select(m => (m.Value, Path.Combine(root, m.Key))).Take(40).ToList();
+            };
 
             // the colours: what shows comes from the session's tries and the wardrobe's kept outfit, their memory is kept
             // with the session's remembered things, and every change is one step of the session's history
