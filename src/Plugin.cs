@@ -50,6 +50,7 @@ public sealed class Plugin : IDalamudPlugin
     private bool _facesWereOpen;
     private readonly LooksFileStore _looksFile;
     private readonly ColourFileStore _colourFile;
+    private FitBodies? _fitBodies;
 
     public Configuration Config { get; }
     public Ipc Ipc { get; }
@@ -121,6 +122,13 @@ public sealed class Plugin : IDalamudPlugin
             var gameFiles = new ModCloset2.Game.GameFiles(new LuminaGameFiles(data), Session.PhotoLog);
             Session.PhotoGameFiles = gameFiles;
             Session.PhotoMaker  = new ModCloset2.Photo.PhotoMaker(gameFiles);
+
+            // the fit check: how a piece sits on the body the player wears (the files the player's collection uses for
+            // the bare body's models), on a thread of its own when the panel shows the piece; nothing is written
+            _fitBodies = new FitBodies(Ipc, framework, gameFiles, dir => Library.Mod(dir)?.Name);
+            Session.FitChecker   = new ModCloset2.Fit.FitChecker();
+            Session.FitBody      = _fitBodies.Read;
+            Session.FitBodyStamp = () => _fitBodies.Stamp;
 
             // the colours: what shows comes from the session's tries and the wardrobe's kept outfit, their memory is kept
             // with the session's remembered things, and every change is one step of the session's history
@@ -480,6 +488,7 @@ public sealed class Plugin : IDalamudPlugin
         // session, wardrobe, looks, colours and their files, in the order that leaves nothing behind (ClosetShutdown)
         ClosetShutdown.Run(Session, Wardrobe is null ? null : Wardrobe.Dispose, Looks, _looksFile, Colours, _colourFile, started, Failed);
 
+        Step("fit", _fitBodies is null ? null : _fitBodies.Dispose);
         Step("journal", Journal is null ? null : Journal.Flush);
         Step("library", Library is null ? null : Library.Dispose);
         Step("game", _game is null ? null : _game.Dispose);

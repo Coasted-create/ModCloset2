@@ -35,6 +35,6 @@
     <EmbeddedResource Include="Lang/*.json" LogicalName="ModCloset2.Lang.%(Filename).json" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Remove="bin/**;obj/**" />
+    <Compile Remove="bin/**;obj/**;tests/**" />
   </ItemGroup>
 </Project>

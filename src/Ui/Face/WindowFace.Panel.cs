@@ -345,6 +345,10 @@ public sealed partial class WindowFace
             y += lh + P(8) + P(24) + P(18);
         }
 
+        // how it fits the body you wear (tops, gloves, legs and shoes): checked in the background when the panel shows it
+        if (_s.Fit(wearing.Key) is { State: not FitState.None } fit)
+            y = FitBlock(x, y, w, fit, draw);
+
         // nothing to choose in this mod: one quiet line says so (the colours above still work)
         if (wearing.Options.Count == 0 && wearing.Versions <= 1 && _s.SlotsOf(wearing.Key).Count == 0)
         {
@@ -389,6 +393,90 @@ public sealed partial class WindowFace
 
         return y - top + P(14);
     }
+
+    /// <summary> The fit block: a heading naming the body, then one line per problem found (or why there is no answer). </summary>
+    private float FitBlock(float x, float y, float w, FitView fit, bool draw)
+    {
+        var report = fit.Report;
+        var body   = report is null ? string.Empty : report.GameBody ? Loc.T("the game's body") : report.BodyMod;
+        y = BlockHead(x, y, w, "panel-fit", Loc.T("Fit on your body"), body, false, draw);
+
+        var lines = new List<(string Text, bool Problem)>();
+        if (fit.State == FitState.Checking || report is null)
+            lines.Add((Loc.T("Checking how it fits…"), false));
+        else if (!report.Checked)
+            lines.Add((Loc.T(report.Problem), false));
+        else
+        {
+            if (report.MadeFor.Count > 0 && report.BodyMod.Length > 0 && !report.MadeFor.Any(b => report.BodyMod.Contains(b, StringComparison.OrdinalIgnoreCase)))
+                lines.Add((Loc.F("Made for {0}.", string.Join(", ", report.MadeFor)), true));
+            if (report.Problems.Count == 0)
+                lines.Add((Loc.T("No clipping or gaps found."), false));
+            foreach (var p in report.Problems.Take(6))
+                lines.Add((FitLine(p), true));
+            if (report.Problems.Count > 6)
+                lines.Add((Loc.F("{0} more places.", report.Problems.Count - 6), true));
+        }
+
+        var lh = _c.LineHeight(Theme.Caption);
+        foreach (var (text, problem) in lines)
+            foreach (var line in Painter.Wrap(_c, text, w, Theme.Caption))
+            {
+                if (draw)
+                    Painter.TextIn(_c, new Rect(x, y, w, lh), line, Theme.Caption, problem ? Theme.Text : Theme.Muted);
+                y += lh + P(2);
+            }
+
+        if (report is { Checked: true })
+        {
+            var note = Loc.T("Standing pose, with your bare body beside it.");
+            foreach (var line in Painter.Wrap(_c, note, w, Theme.Small))
+            {
+                if (draw)
+                    Painter.TextIn(_c, new Rect(x, y + P(2), w, _c.LineHeight(Theme.Small)), line, Theme.Small, Theme.Muted);
+                y += _c.LineHeight(Theme.Small) + P(2);
+            }
+        }
+
+        return y + P(16);
+    }
+
+    /// <summary> One problem as a line: what, where, how much. </summary>
+    private static string FitLine(FitProblem p)
+    {
+        var where = RegionName(p.Region);
+        return p.Kind switch
+        {
+            FitProblemKind.BodyShowsThrough => Loc.F("Body shows through: {0} ({1} mm)", where, MathF.Round(p.SizeMm)),
+            FitProblemKind.SeamGap          => Loc.F("Gap at the seam: {0} ({1} mm)", where, MathF.Round(p.SizeMm)),
+            _                               => Loc.F("Hole or gap: {0}", where),
+        };
+    }
+
+    private static string RegionName(BodyRegions r)
+        => r switch
+        {
+            BodyRegions.HeadTop   => Loc.T("head"),
+            BodyRegions.Face      => Loc.T("face"),
+            BodyRegions.Ears      => Loc.T("ears"),
+            BodyRegions.Neck      => Loc.T("neck"),
+            BodyRegions.Chest     => Loc.T("chest"),
+            BodyRegions.Back      => Loc.T("back"),
+            BodyRegions.Waist     => Loc.T("waist"),
+            BodyRegions.Hips      => Loc.T("hips"),
+            BodyRegions.UpperArms => Loc.T("upper arms"),
+            BodyRegions.Forearms  => Loc.T("forearms"),
+            BodyRegions.Hands     => Loc.T("hands"),
+            BodyRegions.Fingers   => Loc.T("fingers"),
+            BodyRegions.Thighs    => Loc.T("thighs"),
+            BodyRegions.Knees     => Loc.T("knees"),
+            BodyRegions.Calves    => Loc.T("calves"),
+            BodyRegions.Feet      => Loc.T("feet"),
+            BodyRegions.Toes      => Loc.T("toes"),
+            BodyRegions.Tail      => Loc.T("tail"),
+            BodyRegions.Skirt     => Loc.T("skirt"),
+            _                     => Loc.T("elsewhere"),
+        };
 
     /// <summary> One option group: its heading, then every choice (checkboxes for a group with several on at once). </summary>
     private float OptionBlock(float x, float y, float w, PartKey key, OptionChip given, bool draw)

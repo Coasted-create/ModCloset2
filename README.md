@@ -37,6 +37,9 @@ lets you try one on with a click, and keeps it only when you say so.
   or become a Glamourer design.
 - **Weapons.** Main hand and Off hand shelves; a tried weapon goes in your hand when your job can hold it.
 - **On you.** Point at a part of your character to flip through that shelf.
+- **Fit on your body.** The panel of a top, gloves, legs or shoes checks how the piece sits on the body you wear (your
+  body mod, as Penumbra uses it): where your body shows through, where there is a hole or gap, and seams that stand
+  off. Standing pose only; nothing is changed.
 - **Make it its own mod.** Copy one piece out of a big mod into a new mod of its own. The mod it comes from is not
   changed.
 - **Only things to wear.** Animations, effects, sounds and other files that are nothing to wear are hidden; a switch in

@@ -463,6 +463,15 @@ public interface IClosetSession
 
     StatusLine? Status { get; }
     void OpenInPenumbra(PartKey part);
+
+    /// <summary>
+    /// How a piece fits the body the player wears (the panel's "Fit" block). Asking starts a check when none is known for
+    /// the piece with its current options; meanwhile it answers <see cref="FitState.Checking"/>.
+    /// </summary>
+    FitView Fit(PartKey part) => FitView.None;
+
+    /// <summary> Forgets the piece's fit answer, so the next <see cref="Fit"/> checks it again. </summary>
+    void CheckFitAgain(PartKey part) { }
     void Rescan();
 
     /// <summary> Writes the census file (what the mods contain, for tuning the detection) and reports where it is in Status. </summary>
