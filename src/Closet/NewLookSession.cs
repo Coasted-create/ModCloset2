@@ -44,6 +44,9 @@ public sealed partial class ClosetSession
     /// <summary> Glamourer's designs (the looks' own seam); null where there are none (the tests' sessions without it). </summary>
     public ILooksDesigns? Designs { get; set; }
 
+    /// <summary> The name of the game's own item in a gear slot (Glamourer's order), null for an empty slot; unset: every slot counts as empty. </summary>
+    public Func<int, string?>? GameItem { get; set; }
+
     /// <summary> The character's own numbers; null where Glamourer is not reached. </summary>
     public ICharacterBasics? Basics { get; set; }
 
@@ -279,6 +282,8 @@ public sealed partial class ClosetSession
             (NewLookSteps.Sculpt, "Sculpt", "Pick the face.", Pieces.Face, new[] { Pieces.Face }),
             (NewLookSteps.Makeup, "Makeup", "Pick one makeup or several. The top one wins where two change the same place.", Pieces.Makeup, new[] { Pieces.Makeup }),
             (NewLookSteps.Extras, "Extras", "Ears, tail and nails, if you like.", Pieces.Tail, new[] { Pieces.Ears, Pieces.Tail, Pieces.Nails }),
+            (NewLookSteps.Clothes, "Clothes", "Fill the slots that are still empty, from all your clothes and jewellery.", Pieces.Top,
+                new[] { Pieces.Head, Pieces.Top, Pieces.Gloves, Pieces.Bottoms, Pieces.Legwear, Pieces.Shoes, Pieces.Earrings, Pieces.Necklace, Pieces.Bracelets, Pieces.Rings, Pieces.RingsLeft }),
             (NewLookSteps.Finish, "Finish", "This is your new look. Finish keeps it, Cancel puts everything back.", "ui.check", Array.Empty<string>()),
         };
 
@@ -501,7 +506,11 @@ public sealed partial class ClosetSession
                 return;
             }
 
-            var shelf = _shown.TryGetValue(plan.Id, out var last) && HasMods(last) ? last : plan.Shelves.FirstOrDefault(HasMods) ?? plan.Shelves[0];
+            // Clothes opens on the first slot that is still empty
+            var empty = plan.Id == NewLookSteps.Clothes ? EmptyShelves() : null;
+            var shelf = _shown.TryGetValue(plan.Id, out var last) && HasMods(last) ? last
+                : empty is not null && plan.Shelves.FirstOrDefault(sh => empty.Contains(sh) && HasMods(sh)) is { } open ? open
+                : plan.Shelves.FirstOrDefault(HasMods) ?? plan.Shelves[0];
             ShowShelf(plan.Id, shelf);
         }
 
@@ -550,6 +559,34 @@ public sealed partial class ClosetSession
             }
         }
 
+        /// <summary>
+        /// The clothes and jewellery shelves whose gear slot shows nothing now: no mod of the closet (kept or tried), and
+        /// no item of the game's own.
+        /// </summary>
+        private HashSet<string> EmptyShelves()
+        {
+            var filled = s.ShowingNow(slot => s.GameItem?.Invoke(slot)).Select(g => g.Slot).ToHashSet();
+            var empty  = new HashSet<string>(StringComparer.Ordinal);
+            for (var slot = 0; slot < Game.GearSlots.Worn.Length; ++slot)
+            {
+                if (filled.Contains(slot))
+                    continue;
+                var gear = Game.GearSlots.Worn[slot];
+                empty.Add(gear.Id == Wear.WearRules.LeftRingId ? Pieces.RingsLeft : PartBuilder.ShelfOf(gear.Socket));
+            }
+
+            return empty;
+        }
+
+        /// <summary> A try is on this shelf (a ring on the finger its shelf stands for). </summary>
+        private bool TriedOn(TryEntry t, string shelf)
+        {
+            var on = s.LayerOf(t.Key);
+            if (on == Pieces.Rings && t.Key.Socket == Socket.Rings)
+                return shelf == (t.Hand == Hands.Left ? Pieces.RingsLeft : Pieces.Rings);
+            return on == shelf;
+        }
+
         // ---- what the look has on a shelf ----
 
         /// <summary>
@@ -563,7 +600,7 @@ public sealed partial class ClosetSession
             for (var i = s._tries.Count - 1; i >= 0; --i)
             {
                 var t = s._tries[i];
-                if (t.Nothing || !s._byKey.TryGetValue(t.Key, out var part) || s.LayerOf(t.Key) != shelf)
+                if (t.Nothing || !s._byKey.TryGetValue(t.Key, out var part) || !TriedOn(t, shelf))
                     continue;
                 list.Add((part, false, false));
                 tried.Add(t.Key);
@@ -585,7 +622,7 @@ public sealed partial class ClosetSession
 
         /// <summary> Something on this shelf is new or comes off (a kept layer only put on again in its place does not count). </summary>
         private bool ChangedOn(string shelf)
-            => s._tries.Any(t => s.LayerOf(t.Key) == shelf && (t.Nothing || !s._on.Contains(t.Key)));
+            => s._tries.Any(t => TriedOn(t, shelf) && (t.Nothing || !s._on.Contains(t.Key)));
 
         public IReadOnlyList<NewLookStep> Steps
         {
@@ -596,7 +633,9 @@ public sealed partial class ClosetSession
                 for (var i = 0; i < Plan.Length; ++i)
                 {
                     var plan = Plan[i];
-                    var has  = plan.Shelves.SelectMany(Has).Where(h => !h.ComingOff).ToList();
+                    // of the clothes, the step names what was picked here (what was on before is not the walk's)
+                    var has  = plan.Shelves.SelectMany(sh => Has(sh).Where(h => Pieces.IsBodyPiece(sh) || !h.Kept)).Where(h => !h.ComingOff).ToList();
+                    var empty = plan.Id == NewLookSteps.Clothes ? EmptyShelves() : null;
                     steps.Add(new NewLookStep
                     {
                         Id      = plan.Id,
@@ -605,6 +644,7 @@ public sealed partial class ClosetSession
                         Icon    = plan.Icon,
                         Shelves = plan.Shelves.Where(HasMods).Select(id => new PieceDef(id, s.ShelfName(id), PieceGroup.Body, s.ShelfIcon(id))).ToList(),
                         Stacks  = plan.Shelves.Any(Stacking),
+                        EmptyShelves = empty is null ? Array.Empty<string>() : plan.Shelves.Where(sh => empty.Contains(sh) && HasMods(sh)).ToList(),
                         Empty   = IsEmpty(i),
                         Chosen  = has.Count == 0 ? string.Empty
                             : has.Count == 1 ? has[0].Part.Name
@@ -659,7 +699,7 @@ public sealed partial class ClosetSession
                 var lines = new List<NewLookLine>();
                 for (var i = 0; i < Plan.Length; ++i)
                     foreach (var shelf in Plan[i].Shelves)
-                        foreach (var (part, kept, off) in Has(shelf))
+                        foreach (var (part, kept, off) in Has(shelf).Where(h => Pieces.IsBodyPiece(shelf) || !h.Kept || h.ComingOff))
                             lines.Add(new NewLookLine
                             {
                                 Step    = i,

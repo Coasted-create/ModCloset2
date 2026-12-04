@@ -90,8 +90,7 @@ public sealed partial class WindowFace
         {
             if (here.Shelves.Count > 1)
             {
-                NewLookShelves(new Rect(x, y2, w, P(30)), walk, here, shelf);
-                y2 += P(30) + P(10);
+                y2 += NewLookShelves(new Rect(x, y2, w, P(30)), walk, here, shelf) + P(10);
             }
 
             if (ShownFilters().Count > 0)
@@ -215,12 +214,22 @@ public sealed partial class WindowFace
     }
 
     /// <summary> A step with several shelves (Extras): one chip each, the shown one picked. </summary>
-    private void NewLookShelves(Rect r, INewLook walk, NewLookStep step, string shown)
+    /// <returns> The height it took (the chips go on a second row when one is too short for them). </returns>
+    private float NewLookShelves(Rect r, INewLook walk, NewLookStep step, string shown)
     {
-        var x = r.X;
+        var x    = r.X;
+        var top  = r.Y;
         foreach (var shelf in step.Shelves)
         {
-            var w   = P(12) + P(14) + P(6) + _c.Measure(shelf.Name, Theme.Caption).X + P(14);
+            // a slot with nothing on yet has a dot: these are the ones to fill
+            var empty = step.EmptyShelves.Contains(shelf.Id);
+            var w   = P(12) + P(14) + P(6) + _c.Measure(shelf.Name, Theme.Caption).X + P(14) + (empty ? P(10) : 0);
+            if (x > r.X && x + w > r.Right)
+            {
+                x = r.X;
+                r = r with { Y = r.Y + r.H + P(8) };
+            }
+
             var box = new Rect(x, r.Y, w, r.H);
             var id  = "new-look-shelf/" + shelf.Id;
             Stats.Places[id] = box;
@@ -231,6 +240,12 @@ public sealed partial class WindowFace
                 _c.StrokeRect(box, Theme.Edge, box.H / 2, Math.Max(1, _u));
             Painter.Icon(_c, shelf.Icon, new Vector2(box.X + P(12) + P(7), box.Center.Y), P(14), picked ? Theme.Accent : Theme.Muted, 1.8f);
             Painter.TextIn(_c, new Rect(box.X + P(12) + P(14) + P(6), box.Y, w, box.H), shelf.Name, Theme.Caption, picked ? Theme.Accent : Theme.Text);
+            if (empty)
+            {
+                _c.FillCircle(new Vector2(box.Right - P(13), box.Center.Y), P(3), Theme.Gold);
+                _ui.Tip(id, box, Loc.F("{0}: nothing on here yet", shelf.Name));
+            }
+
             if (resp.Clicked)
             {
                 walk.Show(shelf.Id);
@@ -239,6 +254,8 @@ public sealed partial class WindowFace
 
             x += w + P(8);
         }
+
+        return r.Bottom - top;
     }
 
     // ---- the layers of a stacking step ----

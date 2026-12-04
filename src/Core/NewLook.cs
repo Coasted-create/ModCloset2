@@ -1,7 +1,7 @@
 namespace ModCloset2.Core;
 
 // "New look": the closet walks the user through a character from the skin out, step by step: hair, body, skin, face,
-// makeup, ears, tail and nails. It is one long try: every pick shows on the character at once, nothing is kept until
+// makeup, ears, tail and nails, then the clothes for the slots that are still empty. It is one long try: every pick shows on the character at once, nothing is kept until
 // Finish, and Cancel puts everything back. Each step shows one shelf of the closet (the session selects it), so the
 // cards, the filters and the options panel are the closet's own. Skin and makeup stack: several can be on at once, in
 // an order the user sets (the top one wins where two change the same thing). Threading and texts as in Session.cs.
@@ -15,6 +15,7 @@ public static class NewLookSteps
     public const string Sculpt = "sculpt";
     public const string Makeup = "makeup";
     public const string Extras = "extras";
+    public const string Clothes = "clothes";
     public const string Finish = "finish";
 }
 
@@ -34,6 +35,9 @@ public sealed class NewLookStep
 
     /// <summary> The shelves this step picks from (one, or several with a switch above the cards); empty for Finish. </summary>
     public IReadOnlyList<PieceDef> Shelves { get; init; } = Array.Empty<PieceDef>();
+
+    /// <summary> Of <see cref="Shelves"/>, those with nothing on yet (Clothes: the gear slots that are still empty). </summary>
+    public IReadOnlyCollection<string> EmptyShelves { get; init; } = Array.Empty<string>();
 
     /// <summary> Several things can be on at once here, in an order (skin, makeup). </summary>
     public bool Stacks { get; init; }
