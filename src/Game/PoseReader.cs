@@ -69,6 +69,64 @@ public static unsafe class PoseReader
         return result;
     }
 
+    /// <summary> The skeleton as made (all partial skeletons, the first one's bone where two share one), or null. </summary>
+    public static StandardPoses.Skeleton? ReadSkeleton(nint gameObject)
+    {
+        try
+        {
+            if (gameObject == nint.Zero)
+                return null;
+            var draw = ((CsGameObject*)gameObject)->DrawObject;
+            if (draw == null || ((CsSceneObject*)draw)->GetObjectType() != ObjectType.CharacterBase)
+                return null;
+            var skeleton = ((CsCharacterBase*)draw)->Skeleton;
+            if (skeleton == null || skeleton->PartialSkeletons == null || skeleton->PartialSkeletonCount is <= 0 or > 32)
+                return null;
+
+            var names     = new List<string>();
+            var parents   = new List<int>();
+            var reference = new List<Posing.Qs>();
+            var seen      = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var i = 0; i < skeleton->PartialSkeletonCount; ++i)
+            {
+                var poses = skeleton->PartialSkeletons[i].HavokPoses;
+                if (poses.Length == 0 || poses[0] == 0)
+                    continue;
+                var havok = ((hkaPose*)poses[0])->Skeleton;
+                if (havok == null || havok->Bones.Data == null || havok->ReferencePose.Data == null || havok->ParentIndices.Data == null)
+                    continue;
+                var count = Math.Min(havok->Bones.Length, Math.Min(havok->ReferencePose.Length, havok->ParentIndices.Length));
+                if (count <= 0 || count > 2048)
+                    continue;
+
+                // a partial skeleton's root hangs from the bone of the same name in the ones before (the face's j_kao)
+                var local = new int[count];
+                for (var b = 0; b < count; ++b)
+                {
+                    var name = havok->Bones.Data[b].Name.String ?? string.Empty;
+                    if (seen.TryGetValue(name, out var at) && name.Length > 0)
+                    {
+                        local[b] = at;
+                        continue;
+                    }
+
+                    local[b] = names.Count;
+                    seen.TryAdd(name, names.Count);
+                    names.Add(name);
+                    var p = havok->ParentIndices.Data[b];
+                    parents.Add(p >= 0 && p < b ? local[p] : -1);
+                    reference.Add(Qs(havok->ReferencePose.Data[b]));
+                }
+            }
+
+            return names.Count == 0 ? null : new StandardPoses.Skeleton(names, parents, reference);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     private static Posing.Qs Qs(hkQsTransformf t)
         => new(new Vector3(t.Translation.X, t.Translation.Y, t.Translation.Z),
             new Quaternion(t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W),

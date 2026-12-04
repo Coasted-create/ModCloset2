@@ -18,7 +18,7 @@ public sealed class FitChecker : IFitChecker
     public const long MaxModelBytes = 64L << 20;
 
     public int Version
-        => 2;
+        => 4;
 
     /// <summary> The slots of the bare body, as their file names say, and the socket each is. </summary>
     public static readonly (string Suffix, Socket Socket)[] BodySlots =
@@ -62,6 +62,7 @@ public sealed class FitChecker : IFitChecker
         public List<ModelData> Others = new();
         public string BodyMod = string.Empty;
         public IReadOnlyDictionary<string, Matrix4x4>? Pose;
+        public FitTuning Tuning = FitTuning.Default;
 
         public void Dispose()
             => Source.Dispose();
@@ -128,6 +129,7 @@ public sealed class FitChecker : IFitChecker
             loaded.Bytes    = bytes;
             loaded.Model    = model;
             loaded.Race     = race;
+            loaded.Tuning   = FitTuning.For(ask.Strictness);
             loaded.Pose     = ask.Pose is { Count: > 0 } ? ask.Pose : null;
             loaded.BodyMod  = mods.Where(m => m.Length > 0).GroupBy(m => m).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? string.Empty;
             return (loaded, null);
@@ -179,7 +181,7 @@ public sealed class FitChecker : IFitChecker
         var piece     = FitMesh.From(Posed(new[] { model }), l.Race);
         var ownBody   = FitMesh.From(Posed(l.Own), l.Race);
         var otherBody = FitMesh.From(Posed(l.Others), l.Race);
-        var problems  = FitScan.Run(piece, ownBody, otherBody, FitTuning.Default, stop);
+        var problems  = FitScan.Run(piece, ownBody, otherBody, l.Tuning, stop);
         return new FitReport
         {
             ModelGamePath = l.GamePath,
@@ -193,6 +195,31 @@ public sealed class FitChecker : IFitChecker
             Milliseconds  = watch.Elapsed.TotalMilliseconds,
             Posed         = l.Pose is not null,
         };
+    }
+
+    // ======== the 3D view ========
+
+    public byte[]? Preview(FitAsk ask, float yawDegrees, int width, int height, CancellationToken stop)
+    {
+        try
+        {
+            var (loaded, _) = Load(ask, stop);
+            if (loaded is null)
+                return null;
+            using var l = loaded;
+            List<ModelData> Posed(IEnumerable<ModelData> list)
+                => l.Pose is { } pose ? list.Select(m => Posing.Apply(m, pose)).ToList() : list.ToList();
+            var piece = FitMesh.From(Posed(new[] { l.Model }), l.Race);
+            // the body of the piece's own slot is not drawn under it in the game (the piece brings its own skin)
+            var body  = FitMesh.From(Posed(l.Others), l.Race);
+            stop.ThrowIfCancellationRequested();
+            var rgba = HeatView.Render(piece, body, yawDegrees, width, height, l.Tuning);
+            return ModCloset2.Photo.PngWriter.Encode(rgba, width, height);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // ======== changes (plan phases 2 and 3) ========
@@ -231,15 +258,26 @@ public sealed class FitChecker : IFitChecker
         var piece  = FitMesh.From(l.Model, l.Race);
         var others = FitMesh.From(l.Others, l.Race);
         var moves  = new Vector3[piece.Positions.Length];
-        if (kind == FitChangeKind.Port)
+        IReadOnlyList<string> learnedFrom = Array.Empty<string>();
+        if (kind == FitChangeKind.Port || kind == FitChangeKind.Auto && from is not null)
         {
             if (from is null)
                 return FitChange.Refused("Pick the body the piece is made for.");
             var old = ReadSource(from, l.Race, stop);
             if (old.Count == 0)
                 return FitChange.Refused("The body to port from could not be read.", from.ModFolder);
-            var to = FitMesh.From(l.Own.Concat(l.Others).ToList(), l.Race);
-            moves = FitFix.Port(piece, FitMesh.From(old, l.Race), to, stop);
+            var to      = FitMesh.From(l.Own.Concat(l.Others).ToList(), l.Race);
+            var oldBody = FitMesh.From(old, l.Race);
+            moves = FitFix.Port(piece, oldBody, to, stop);
+
+            // what hand-made ports between the same two sizes did beyond following the body
+            var examples = Examples(ask, l, from, oldBody, to, out learnedFrom, stop);
+            if (examples.Count > 0)
+            {
+                var extra = PortLearning.Apply(piece, examples, stop);
+                for (var i = 0; i < moves.Length; ++i)
+                    moves[i] += extra[i];
+            }
         }
 
         // then (or only) the fix, on the moved piece
@@ -251,7 +289,7 @@ public sealed class FitChecker : IFitChecker
         stop.ThrowIfCancellationRequested();
 
         var movedPiece = FitMesh.From(moved, l.Race);
-        var fix        = FitFix.Fix(movedPiece, others, FitTuning.Default, stop);
+        var fix        = FitFix.Fix(movedPiece, others, l.Tuning, stop);
         if (fix.Any(m => m != Vector3.Zero))
         {
             var second = new DisplacementField(movedPiece, fix);
@@ -274,11 +312,38 @@ public sealed class FitChecker : IFitChecker
                     ++count;
             }
 
-        if (count == 0)
-            return FitChange.Refused(kind == FitChangeKind.Fix ? "Nothing to fix automatically here." : "Porting changes nothing here.");
+        // all of it: the holes over gaps closed too, on the moved piece
+        int holes = 0, filled = 0;
+        if (kind == FitChangeKind.Auto)
+        {
+            var gaps = Scan(l, moved, watch, stop).Problems.Where(p => p.Kind == FitProblemKind.Gap).SelectMany(p => p.Where).ToList();
+            if (gaps.Count > 0)
+            {
+                var body  = FitMesh.From(l.Own.Concat(l.Others).ToList(), l.Race).Positions;
+                var fills = HoleFill.Find(moved, gaps, body, out holes);
+                if (fills.Count > 0)
+                {
+                    bytes  = MdlPatch.AddTriangles(bytes, fills);
+                    filled = fills.Sum(f => f.Value.Length / 3);
+                    moved  = MdlReader.TryRead(bytes, out why);
+                    if (moved is null)
+                        return FitChange.Refused("The piece's model cannot be changed.", why);
+                }
+            }
+        }
+
+        if (count == 0 && filled == 0)
+            return FitChange.Refused(kind switch
+            {
+                FitChangeKind.Fix  => "Nothing to fix automatically here.",
+                FitChangeKind.Auto => "Nothing to change here.",
+                _                  => "Porting changes nothing here.",
+            });
 
         return new FitChange
         {
+            Holes  = holes,
+            Filled = filled,
             Kind   = kind,
             From   = from?.Label ?? string.Empty,
             Local  = l.Local,
@@ -286,7 +351,109 @@ public sealed class FitChecker : IFitChecker
             MostMm = most * 1000,
             Moved  = count,
             After  = Scan(l, moved, watch, stop),
+            LearnedFrom = learnedFrom,
         };
+    }
+
+    // ======== ports that learn ========
+
+    /// <summary>
+    /// What the hand-made ports among <see cref="FitAsk.PortExamples"/> teach for a port from <paramref name="from"/> to
+    /// the body you wear: a group with an option for each of the two sizes, giving the same mesh in two shapes.
+    /// </summary>
+    private static List<PortLearning.Example> Examples(FitAsk ask, Loaded l, FitBodySource from, FitMesh oldBody, FitMesh to,
+        out IReadOnlyList<string> names, CancellationToken stop)
+    {
+        var result = new List<PortLearning.Example>();
+        var used   = new List<string>();
+        names = used;
+        if (ask.PortExamples.Count == 0)
+            return result;
+        var fromSize = SizeOf(from.Label);
+        var toSize   = SizeOf(SizeYouWear(ask, l, to, stop));
+        if (fromSize.Length == 0 || toSize.Length == 0 || fromSize == toSize)
+            return result;
+        var body = BodyMods.In(from.Label.ToLowerInvariant()).FirstOrDefault();
+
+        foreach (var (name, folder) in ask.PortExamples.Take(16))
+        {
+            stop.ThrowIfCancellationRequested();
+            try
+            {
+                using var source = ModSource.Open(folder);
+                if (source is null)
+                    continue;
+                var def = ModDefinition.Read(source);
+                // a mod for another body teaches nothing about this one
+                var named = BodyMods.InAll(ModelChoice.TextsOf(def));
+                if (body is not null && named.Count > 0 && !named.Contains(body))
+                    continue;
+                var learned = false;
+                foreach (var g in def.Groups.Where(g => g.Type is "Single" or "Multi" or ""))
+                {
+                    var a = g.Options.FirstOrDefault(o => SizeOf(o.Name) == fromSize);
+                    var b = g.Options.FirstOrDefault(o => SizeOf(o.Name) == toSize);
+                    if (a is null || b is null)
+                        continue;
+                    var ma = ModelOf(source, def, g.Name, a.Name, ask.Socket, l.Race, l.Suffix);
+                    var mb = ModelOf(source, def, g.Name, b.Name, ask.Socket, l.Race, l.Suffix);
+                    if (ma is null || mb is null)
+                        continue;
+                    if (PortLearning.Learn(FitMesh.From(ma, l.Race), FitMesh.From(mb, l.Race), oldBody, to, stop) is { } example)
+                    {
+                        result.Add(example);
+                        learned = true;
+                    }
+                }
+
+                if (learned)
+                    used.Add(name);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // a mod that cannot be read teaches nothing
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary> The piece's model of a mod with one option of one group picked (null: none of the slot's own, or not readable). </summary>
+    private static ModelData? ModelOf(ModSource source, ModDefinition def, string group, string option, Socket socket, int race, string suffix)
+    {
+        var files  = new ModFiles(def.WithSettings(new Dictionary<string, List<string>> { [group] = new() { option } }));
+        var choice = ModelChoice.Choose(files, socket, race);
+        if (choice is null || !choice.Value.GamePath.EndsWith($"_{suffix}.mdl", StringComparison.Ordinal))
+            return null;
+        var local = files.Local(choice.Value.GamePath);
+        var bytes = local is null ? null : source.Read(local, MaxModelBytes);
+        return bytes is null ? null : MdlReader.TryRead(bytes, out _);
+    }
+
+    /// <summary> The label of the installed body size that is the body you wear ("" when none matches). </summary>
+    private static string SizeYouWear(FitAsk ask, Loaded l, FitMesh wearing, CancellationToken stop)
+    {
+        foreach (var s in Sources(ask, l.Race, l.Suffix, stop))
+        {
+            var mesh = FitMesh.From(ReadSource(s, l.Race, stop), l.Race);
+            if (SameShape(mesh, wearing))
+                return s.Label;
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary> Two bodies are the same when their points have the same count, middle and extent (to a millimetre). </summary>
+    private static bool SameShape(FitMesh a, FitMesh b)
+    {
+        if (a.Positions.Length != b.Positions.Length || a.Positions.Length == 0)
+            return false;
+        static (Vector3 Mid, Vector3 Min, Vector3 Max) Of(FitMesh m)
+            => (m.Positions.Aggregate(Vector3.Zero, (s, p) => s + p) / m.Positions.Length,
+                m.Positions.Aggregate(new Vector3(float.MaxValue), Vector3.Min), m.Positions.Aggregate(new Vector3(float.MinValue), Vector3.Max));
+        var (ma, la, ha) = Of(a);
+        var (mb, lb, hb) = Of(b);
+        return Vector3.Distance(ma, mb) < 0.001f && Vector3.Distance(la, lb) < 0.001f && Vector3.Distance(ha, hb) < 0.001f;
     }
 
     /// <summary> Closes the small holes of the piece over the gaps the check finds (plan phase 6). </summary>
@@ -350,8 +517,8 @@ public sealed class FitChecker : IFitChecker
             var original = File.ReadAllBytes(Path.Combine(folder, BlenderSwap.Original));
             var back     = BlenderSwap.Decode(File.ReadAllBytes(Path.Combine(folder, BlenderSwap.Back)));
             var result   = BlenderSwap.Apply(original, back);
-            if (result.Moved == 0 && result.Dropped == 0)
-                return FitChange.Refused(result.Added > 0 ? "Only new faces came back from Blender; they cannot be brought back yet." : "Nothing changed in Blender.");
+            if (result.Moved == 0 && result.Dropped == 0 && result.Added == 0)
+                return FitChange.Refused("Nothing changed in Blender.");
             var moved = MdlReader.TryRead(result.Bytes, out var why);
             if (moved is null)
                 return FitChange.Refused("The piece's model cannot be changed.", why);

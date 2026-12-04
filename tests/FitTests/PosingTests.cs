@@ -58,3 +58,30 @@ public class PosingTests
         Assert.Equal(2f, posed.Meshes[0].Positions[4]);
     }
 }
+
+public class StandardPoseTests
+{
+    [Fact]
+    public void SittingBringsTheThighsForward()
+    {
+        var skeleton = new StandardPoses.Skeleton(
+            new[] { "n_root", "j_asi_a_l", "j_asi_c_l" },
+            new[] { -1, 0, 1 },
+            new[]
+            {
+                new Posing.Qs(Vector3.Zero, Quaternion.Identity, Vector3.One),
+                new Posing.Qs(new Vector3(0.1f, 1f, 0), Quaternion.Identity, Vector3.One),
+                new Posing.Qs(new Vector3(0, -0.45f, 0), Quaternion.Identity, Vector3.One),
+            });
+        var sitting = StandardPoses.All.First(p => p.Name == "Sitting").Turns;
+        var skins   = StandardPoses.Make(skeleton, sitting);
+        var thigh   = Vector3.Transform(new Vector3(0.1f, 0.8f, 0), skins["j_asi_a_l"]);
+        Assert.InRange(thigh.Z, 0.19f, 0.21f);
+        Assert.InRange(thigh.Y, 0.97f, 1f);
+        // the shin hangs down again from the knee
+        var shin = Vector3.Transform(new Vector3(0.1f, 0.35f, 0), skins["j_asi_c_l"]);
+        Assert.True(shin.Y < 0.95f && shin.Z > 0.4f, shin.ToString());
+        // a bone no turn reaches stays put
+        Assert.True(skins["n_root"].IsIdentity);
+    }
+}

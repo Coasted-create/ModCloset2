@@ -50,7 +50,7 @@ public class BlenderSwapTests
     }
 
     [Fact]
-    public void MovedPointsAndDeletedFacesComeBackAndNewFacesDoNot()
+    public void MovedPointsDeletedFacesAndNewFacesComeBack()
     {
         var (bytes, p, t) = Model();
         var w = BlenderSwap.Weld(MdlReader.Read(bytes))[0];
@@ -71,6 +71,7 @@ public class BlenderSwapTests
         Assert.Equal(1, result.Moved);
         Assert.Equal(2, result.Dropped);
         Assert.Equal(1, result.Added);
+        Assert.Equal(1, result.NewPoints);
         Assert.InRange(result.MostMm, 14, 16);
 
         var model = MdlReader.Read(result.Bytes);
@@ -80,7 +81,11 @@ public class BlenderSwapTests
         Assert.Equal(mesh.Indices[0], mesh.Indices[1]);
         Assert.Equal(mesh.Indices[3], mesh.Indices[5]);
         Assert.Equal(t[6], mesh.Indices[6]);
-        Assert.Equal(bytes.Length, result.Bytes.Length);
+
+        // the new point is the mesh's last vertex, where Blender put it; the new face uses it
+        Assert.Equal(p.Length + 1, mesh.VertexCount);
+        Assert.Equal(2f, mesh.Positions[p.Length * 3 + 1], 5);
+        Assert.Equal(new[] { 0, 1, p.Length }, mesh.Indices[t.Length..(t.Length + 3)]);
     }
 
     /// <summary> With MC_BLENDER_DIR set: writes a work folder there, to try the add-on in a real Blender by hand. </summary>
@@ -97,7 +102,8 @@ public class BlenderSwapTests
         {
             var back   = BlenderSwap.Decode(File.ReadAllBytes(Path.Combine(dir, "back.mcx.keep")));
             var result = BlenderSwap.Apply(bytes, back);
-            File.WriteAllText(Path.Combine(dir, "result.txt"), $"{result.Moved} {result.Dropped} {result.Added} {result.Missing} {result.MostMm}");
+            var mesh   = MdlReader.Read(result.Bytes).Meshes[0];
+            File.WriteAllText(Path.Combine(dir, "result.txt"), $"{result.Moved} {result.Dropped} {result.Added} {result.Missing} {result.MostMm} new points {result.NewPoints} vertices {mesh.VertexCount} triangles {mesh.Indices.Length / 3}");
         }
     }
 

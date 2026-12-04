@@ -10,6 +10,18 @@ public sealed record FitTuning
 {
     public static readonly FitTuning Default = new();
 
+    /// <summary>
+    /// The numbers for a strictness: below 0 relaxed (only clear problems: twice the depths, more points), 0 the default,
+    /// above 0 strict (half the depths, fewer points).
+    /// </summary>
+    public static FitTuning For(int strictness)
+        => strictness switch
+        {
+            < 0 => Default with { ShowThrough = 0.004f, SeamGap = 0.012f, MinPoints = 10 },
+            > 0 => Default with { ShowThrough = 0.0008f, SeamGap = 0.003f, MinPoints = 2 },
+            _   => Default,
+        };
+
     /// <summary> Your body must stand out of the piece by more than this to count as showing through. </summary>
     public float ShowThrough { get; init; } = 0.0015f;
 
@@ -79,8 +91,26 @@ public static class FitScan
 
     private static void ShowsThrough(TriangleTree cloth, FitMesh body, FitTuning t, List<(FitProblemKind, BodyRegions, float, Vector3)> found, CancellationToken stop)
     {
+        var depth = ShowThroughDepths(cloth, body, t, stop, out var loose);
+        for (var i = 0; i < depth.Length; ++i)
+            if (depth[i] > t.ShowThrough)
+                found.Add((loose[i] ? FitProblemKind.LooseShowsThrough : FitProblemKind.BodyShowsThrough, body.Regions[i], depth[i], body.Positions[i]));
+    }
+
+    /// <summary>
+    /// How far each point of the body stands out of the cloth (metres, 0 where it does not or is away from it, or beside
+    /// the cloth's open edge: a hem, a tucked-in end).
+    /// </summary>
+    public static float[] ShowThroughDepths(TriangleTree cloth, FitMesh body, FitTuning t, CancellationToken stop)
+        => ShowThroughDepths(cloth, body, t, stop, out _);
+
+    /// <summary> As above, with whether the cloth there hangs from physics bones (<see cref="FitMesh.Loose"/>). </summary>
+    public static float[] ShowThroughDepths(TriangleTree cloth, FitMesh body, FitTuning t, CancellationToken stop, out bool[] loose)
+    {
+        var depth = new float[body.Positions.Length];
+        loose = new bool[body.Positions.Length];
         if (cloth.Count == 0)
-            return;
+            return depth;
         var edge = new PointGrid(OpenEdges(cloth.Mesh).SelectMany(e => new[] { e.A, e.B }).Distinct().Select(v => cloth.Mesh.Positions[v]), t.HemZone);
         for (var i = 0; i < body.Positions.Length; ++i)
         {
@@ -89,14 +119,18 @@ public static class FitScan
             var p = body.Positions[i];
             if (cloth.Nearest(p, t.ShowThroughReach) is not { } near)
                 continue;
-            // near the piece's open edge (a hem, a tucked-in end) the body is beside it, not through it
             if (edge.Within(near.Point, t.HemZone))
                 continue;
             var n = cloth.SmoothNormal(near.Triangle, near.Point);
             var s = Vector3.Dot(p - near.Point, n);
-            if (s > t.ShowThrough)
-                found.Add((FitProblemKind.BodyShowsThrough, body.Regions[i], s, p));
+            if (s > 0)
+            {
+                depth[i] = s;
+                loose[i] = cloth.Mesh.LooseTriangle(near.Triangle);
+            }
         }
+
+        return depth;
     }
 
     private static void Gaps(TriangleTree piece, TriangleTree others, FitMesh body, FitTuning t, List<(FitProblemKind, BodyRegions, float, Vector3)> found, CancellationToken stop)

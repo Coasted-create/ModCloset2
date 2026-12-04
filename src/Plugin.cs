@@ -130,8 +130,13 @@ public sealed class Plugin : IDalamudPlugin
             Session.FitBody      = _fitBodies.Read;
             Session.FitBodyStamp = () => _fitBodies.Stamp;
             Session.FitPose       = () => objects.LocalPlayer is { } me ? PoseReader.Read(me.Address) : null;
+            Session.FitSkeleton   = () => objects.LocalPlayer is { } me ? PoseReader.ReadSkeleton(me.Address) : null;
             Session.BlenderRoot   = Path.Combine(configDir, "blender");
+            Session.PreviewRoot   = Path.Combine(configDir, "fitview");
+            Session.ClearPreviews();
             Session.LaunchBlender = script => BlenderLauncher.Launch(Config.BlenderPath, script);
+            // test build with both features: the new look wizard's "Port to <body>" runs the fit check's port
+            Session.PortPiece = part => { Session.PortToMyBody(part); return true; };
             Session.FitBodyMods  = () =>
             {
                 var root = Ipc.ModDirectory();

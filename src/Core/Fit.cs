@@ -16,6 +16,12 @@ public enum FitProblemKind : byte
 
     /// <summary> The piece's edge stands off your body where it meets another slot (neck, wrists, waist, ankles). </summary>
     SeamGap,
+
+    /// <summary>
+    /// Your body pokes through cloth that hangs from the game's physics bones (a skirt, a coat tail): as you move, the
+    /// game's physics usually pushes it off, so this is a warning, not a fault.
+    /// </summary>
+    LooseShowsThrough,
 }
 
 /// <summary> One problem in one region of the body. </summary>
@@ -99,8 +105,17 @@ public sealed class FitAsk
     /// </summary>
     public IReadOnlyDictionary<string, Matrix4x4>? Pose { get; init; }
 
+    /// <summary> How strict the check is: below 0 relaxed, 0 normal, above 0 strict. </summary>
+    public int Strictness { get; init; }
+
     /// <summary> Installed body mods (name, full folder path) the piece could be ported from. Empty: none offered. </summary>
     public IReadOnlyList<(string Name, string Folder)> BodyMods { get; init; } = Array.Empty<(string, string)>();
+
+    /// <summary>
+    /// Installed clothing mods that may offer a piece for two body sizes (options naming sizes): hand-made ports a port
+    /// learns from. Empty: none.
+    /// </summary>
+    public IReadOnlyList<(string Name, string Folder)> PortExamples { get; init; } = Array.Empty<(string, string)>();
 }
 
 /// <summary> One body a piece can be ported from: a body mod with the options that make one of its sizes. </summary>
@@ -121,6 +136,9 @@ public enum FitChangeKind : byte
 
     /// <summary> Small holes over gaps closed with new triangles (phase 6). </summary>
     Fill,
+
+    /// <summary> All that can be done at once: ported (when a body to port from is given), fixed, holes filled. </summary>
+    Auto,
 }
 
 /// <summary> A changed model of a piece, not yet written anywhere, and how it fits after the change. </summary>
@@ -149,6 +167,9 @@ public sealed class FitChange
 
     /// <summary> <see cref="FitChangeKind.Fill"/>: holes closed, and the triangles that close them. </summary>
     public int Holes { get; init; }
+
+    /// <summary> A port: the mods whose hand-made ports between the same two sizes it learned from. </summary>
+    public IReadOnlyList<string> LearnedFrom { get; init; } = Array.Empty<string>();
     public int Filled { get; init; }
 
     /// <summary> The check of the changed model on the body you wear. </summary>
@@ -190,6 +211,13 @@ public interface IFitChecker
     /// <summary> The piece as it came back from Blender into the work folder, checked on the body you wear. Never throws. </summary>
     FitChange FromBlender(FitAsk ask, string folder, CancellationToken stop)
         => FitChange.Refused("This change is not available.");
+
+    /// <summary>
+    /// A PNG picture of the piece on the body you wear (in <see cref="FitAsk.Pose"/> if set), turned
+    /// <paramref name="yawDegrees"/> about the up axis, coloured by clipping. Null when it cannot be drawn. Never throws.
+    /// </summary>
+    byte[]? Preview(FitAsk ask, float yawDegrees, int width, int height, CancellationToken stop)
+        => null;
 }
 
 /// <summary> Where the fit check of a piece stands. </summary>
@@ -211,6 +239,25 @@ public readonly record struct FitView(FitState State, FitReport? Report)
     public FitReport? InPose { get; init; }
     public bool PoseChecking { get; init; }
 
+    /// <summary> How strict the check is for the body you wear: -1 relaxed, 0 normal, 1 strict. </summary>
+    public int Strictness { get; init; }
+
+    /// <summary> The checks in the standard poses (null: not asked, or still checking: see <see cref="PosesChecking"/>). </summary>
+    public IReadOnlyList<FitPoseResult>? InPoses { get; init; }
+    public bool PosesChecking { get; init; }
+
+    /// <summary> The 3D view of the piece on your body: a PNG file, or "" before the first picture; null when not asked. </summary>
+    public string? Preview { get; init; }
+    /// <summary> A (new or turned) picture of the 3D view is being drawn. </summary>
+    public bool PreviewDrawing { get; init; }
+    /// <summary> The last picture of the 3D view could not be drawn. </summary>
+    public bool PreviewFailed { get; init; }
+    /// <summary> How far the 3D view is turned (degrees about the up axis). </summary>
+    public float PreviewYaw { get; init; }
+
+    /// <summary> Copies of the piece saved with a changed fit, newest first. </summary>
+    public IReadOnlyList<FitHistoryEntry> History { get; init; } = Array.Empty<FitHistoryEntry>();
+
     /// <summary> The piece is open in Blender, or being opened (null: it is not). </summary>
     public FitBlenderView? Blender { get; init; }
 
@@ -222,3 +269,29 @@ public sealed record FitChangeView(FitChangeKind Kind, string From, bool Working
 
 /// <summary> A piece sent to Blender: being opened, open (waiting for it to come back), or why it could not be opened. </summary>
 public sealed record FitBlenderView(bool Opening, string Problem);
+
+/// <summary> A copy of a piece saved with a changed fit. <paramref name="Part"/>: its piece in the library (null when it is gone). </summary>
+public sealed record FitHistoryEntry(string Name, FitChangeKind Kind, string From, DateTime MadeUtc, PartKey? Part);
+
+/// <summary> How a checked piece fits, for a mark on its card. </summary>
+public enum FitBadge : byte
+{
+    /// <summary> Not checked (or it cannot be). </summary>
+    None,
+    Fits,
+
+    /// <summary> Small problems: a little clipping, a seam a little off. </summary>
+    Minor,
+
+    /// <summary> Made for another body, holes, or clearly clipping. </summary>
+    Broken,
+}
+
+/// <summary> "Make this look work" (or a batch port): how far it is, and a line per piece. </summary>
+public sealed record FitLookView(bool Done, bool PortOnly, int At, int Of, IReadOnlyList<FitLookLine> Lines);
+
+/// <summary> What was done to one piece; <paramref name="HandWork"/>: it still needs fixing by hand. </summary>
+public sealed record FitLookLine(string Piece, string Text, bool HandWork);
+
+/// <summary> The check in one standard pose ("Sitting", English: translated when shown; "" when the pose could not be made). </summary>
+public sealed record FitPoseResult(string Pose, FitReport Report);

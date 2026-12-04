@@ -256,6 +256,160 @@ public static class MdlPatch
         return copy;
     }
 
+    /// <summary>
+    /// A copy of <paramref name="mdl"/> with vertices added to meshes of the first level of detail (mesh of the file → new
+    /// vertices). Each new vertex is a copy of a template vertex of the same mesh (its normal, UVs, colour and weights)
+    /// at a new position; they go at the end of the mesh, so it keeps its vertices' numbers (and its shape keys stay
+    /// right). The vertex buffer grows and everything behind it moves along. Throws <see cref="InvalidDataException"/>
+    /// when a mesh would pass 65535 vertices or the file is laid out in a way this cannot follow.
+    /// </summary>
+    public static byte[] AddVertices(byte[] mdl, IReadOnlyDictionary<int, IReadOnlyList<(int Template, Vector3 Position)>> add)
+    {
+        if (add.Values.All(v => v.Count == 0))
+            return (byte[])mdl.Clone();
+        MdlReader.Read(mdl, out var layout);
+        if (layout.LodCount == 0)
+            throw new InvalidDataException("The model has no level of detail.");
+        var lod  = layout.LodsAt;
+        int lod0First = U16(mdl, lod), lod0Count = U16(mdl, lod + 2);
+        var vStart = R32(mdl, 16);
+        var vSize  = R32(mdl, 40);
+        var vEnd   = vStart + vSize;
+
+        // what goes where in the vertex buffer: at the end of each stream of each mesh, the new vertices' bytes
+        var inserts = new List<(uint At, byte[] Bytes)>();
+        foreach (var (mesh, list) in add)
+        {
+            if (list.Count == 0)
+                continue;
+            if (mesh < lod0First || mesh >= lod0First + lod0Count || mesh >= layout.Meshes.Count)
+                throw new InvalidDataException("Vertices can only be added to meshes of the first level of detail.");
+            var m = layout.Meshes[mesh];
+            if (m.VertexCount + list.Count > ushort.MaxValue)
+                throw new InvalidDataException("A mesh would have more vertices than a model can hold.");
+            for (var stream = 0; stream < 3; ++stream)
+            {
+                int stride = m.Strides[stream];
+                if (stride == 0)
+                    continue;
+                var bytes = new byte[list.Count * stride];
+                for (var i = 0; i < list.Count; ++i)
+                {
+                    var (template, position) = list[i];
+                    if (template < 0 || template >= m.VertexCount)
+                        throw new InvalidDataException("A new vertex's template is not a vertex of the mesh.");
+                    var from = (long)vStart + m.Offsets[stream] + (long)template * stride;
+                    if (from + stride > mdl.Length)
+                        throw new InvalidDataException("The model file is cut off.");
+                    mdl.AsSpan((int)from, stride).CopyTo(bytes.AsSpan(i * stride));
+                    if (m.Position is { } pe && pe.Stream == stream)
+                    {
+                        var at = i * stride + pe.Offset;
+                        if (pe.Type is Single3 or Single4)
+                        {
+                            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(at), position.X);
+                            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(at + 4), position.Y);
+                            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(at + 8), position.Z);
+                        }
+                        else if (pe.Type == Half4)
+                        {
+                            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(at), BitConverter.HalfToUInt16Bits((Half)position.X));
+                            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(at + 2), BitConverter.HalfToUInt16Bits((Half)position.Y));
+                            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(at + 4), BitConverter.HalfToUInt16Bits((Half)position.Z));
+                        }
+                        else
+                        {
+                            throw new InvalidDataException("The model stores its vertices in a way that cannot be changed.");
+                        }
+                    }
+                }
+
+                var end = m.Offsets[stream] + (uint)(m.VertexCount * stride);
+                if (vStart + end > vEnd)
+                    throw new InvalidDataException("The model's vertex streams are laid out in a way that cannot be followed.");
+                inserts.Add((end, bytes));
+            }
+        }
+
+        // the vertex buffer grows by a multiple of 16 bytes, so what follows keeps its alignment
+        var grown = inserts.Sum(i => i.Bytes.Length);
+        var pad   = (16 - grown % 16) % 16;
+        inserts.Add((vSize, new byte[pad]));
+        var delta = grown + pad;
+        inserts.Sort((a, b) => a.At.CompareTo(b.At));
+
+        var copy = new byte[mdl.Length + delta];
+        mdl.AsSpan(0, (int)vStart).CopyTo(copy);
+        var write = (int)vStart;
+        uint read = 0;
+        foreach (var (at, bytes) in inserts)
+        {
+            mdl.AsSpan((int)(vStart + read), (int)(at - read)).CopyTo(copy.AsSpan(write));
+            write += (int)(at - read);
+            read  =  at;
+            bytes.CopyTo(copy.AsSpan(write));
+            write += bytes.Length;
+        }
+
+        mdl.AsSpan((int)(vStart + read)).CopyTo(copy.AsSpan(write));
+
+        // a stream starting at or after an insertion moves by what was inserted before it
+        uint Inside(uint offset)
+            => offset + (uint)inserts.Where(i => i.At <= offset && !(i.At == vSize && offset < vSize)).Sum(i => i.Bytes.Length);
+        uint Shift(uint offset)
+            => offset >= vEnd ? (uint)(offset + delta) : offset;
+
+        // header: the first vertex buffer's size, and every offset behind it
+        W32(copy, 40, vSize + (uint)delta);
+        for (var i = 0; i < 3; ++i)
+        {
+            if (i > 0)
+                W32(copy, 16 + i * 4, Shift(R32(copy, 16 + i * 4)));
+            W32(copy, 28 + i * 4, Shift(R32(copy, 28 + i * 4)));
+        }
+
+        for (var i = 0; i < 3; ++i)
+        {
+            var at = layout.LodsAt + i * 60;
+            if (i == 0)
+                W32(copy, at + 44, (uint)(R32(copy, at + 44) + delta));
+            foreach (var field in new[] { 32, 52, 56 })
+                if (!(i == 0 && field == 52))
+                    W32(copy, at + field, Shift(R32(copy, at + field)));
+        }
+
+        // the meshes of the first level of detail: their streams move, the ones with new vertices count them
+        for (var mi = lod0First; mi < lod0First + lod0Count && mi < layout.Meshes.Count; ++mi)
+        {
+            var at = layout.MeshesAt + mi * 36;
+            var m  = layout.Meshes[mi];
+            for (var stream = 0; stream < 3; ++stream)
+                if (m.Strides[stream] > 0)
+                    W32(copy, at + 20 + stream * 4, Inside(m.Offsets[stream]));
+            if (add.TryGetValue(mi, out var list) && list.Count > 0)
+                BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan(at), (ushort)(m.VertexCount + list.Count));
+        }
+
+        // the bounding boxes hold the new vertices
+        var all = add.Values.SelectMany(v => v).Select(v => v.Position).ToList();
+        var min = all.Aggregate(new Vector3(float.MaxValue), Vector3.Min);
+        var max = all.Aggregate(new Vector3(float.MinValue), Vector3.Max);
+        for (var box = 0; box < 2; ++box)
+        {
+            var at = layout.BoundingBoxes + box * 32;
+            if (at + 32 > copy.Length)
+                break;
+            var oMin = new Vector3(F(copy, at), F(copy, at + 4), F(copy, at + 8));
+            var oMax = new Vector3(F(copy, at + 16), F(copy, at + 20), F(copy, at + 24));
+            var nMin = Vector3.Min(oMin, min);
+            var nMax = Vector3.Max(oMax, max);
+            W(copy, at, nMin.X); W(copy, at + 4, nMin.Y); W(copy, at + 8, nMin.Z);
+            W(copy, at + 16, nMax.X); W(copy, at + 20, nMax.Y); W(copy, at + 24, nMax.Z);
+        }
+
+        return copy;
+    }
+
     private static ushort U16(byte[] b, int at)
         => BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(at));
 

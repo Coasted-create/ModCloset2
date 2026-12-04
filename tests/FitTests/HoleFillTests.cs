@@ -66,6 +66,22 @@ public class HoleFillTests
     }
 
     [Fact]
+    public void DoubleSidedClothHasAHoleOnEachSide()
+    {
+        // the same tube twice: outside facing out, and the inside (same places, turned round, normals facing in)
+        Func<int, int, bool> hole = (r, s) => r is >= 14 and < 18 && s is >= 0 and < 4;
+        var (p, t) = Shapes.Tube(0.15f, 0.96f, 1.30f, drop: hole);
+        var n      = p.Length;
+        var points = p.Concat(p).ToArray();
+        var normals = p.Select(v => Vector3.Normalize(new Vector3(v.X, 0, v.Z))).Concat(p.Select(v => -Vector3.Normalize(new Vector3(v.X, 0, v.Z)))).ToArray();
+        var tris   = t.Concat(Enumerable.Range(0, t.Length / 3).SelectMany(i => new[] { t[i * 3] + n, t[i * 3 + 2] + n, t[i * 3 + 1] + n })).ToArray();
+        var model  = MdlReader.Read(TinyModel.Write(points, tris, normals: normals));
+        Assert.Equal(6, HoleFill.Rings(model.Meshes[0]).Count); // both ends and the hole, on each side
+        var fills = HoleFill.Find(model, new[] { new Vector3(0.03f, 1.15f, 0.14f) }, null, out var holes);
+        Assert.Equal(2, holes);
+    }
+
+    [Fact]
     public void OpeningsAreNotHoles()
     {
         // the tube's own ends are rings too, but no gap is near them

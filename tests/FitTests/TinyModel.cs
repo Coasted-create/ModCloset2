@@ -9,7 +9,7 @@ namespace ModCloset2.Tests;
 /// </summary>
 public static class TinyModel
 {
-    public static byte[] Write(Vector3[] positions, int[] triangles, string material = "/mt_c0201e0001_top_a.mtrl")
+    public static byte[] Write(Vector3[] positions, int[] triangles, string material = "/mt_c0201e0001_top_a.mtrl", Vector3[]? normals = null)
     {
         const int stride = 24; // position (3 floats) + normal (3 floats), one stream
 
@@ -107,10 +107,11 @@ public static class TinyModel
 
         var vertices = new MemoryStream();
         var vw       = new BinaryWriter(vertices);
-        foreach (var p in positions)
+        for (var i = 0; i < positions.Length; ++i)
         {
+            var p = positions[i];
             vw.Write(p.X); vw.Write(p.Y); vw.Write(p.Z);
-            var n = p.LengthSquared() > 0 ? Vector3.Normalize(new Vector3(p.X, 0, p.Z)) : Vector3.UnitZ;
+            var n = normals?[i] ?? (p.LengthSquared() > 0 ? Vector3.Normalize(new Vector3(p.X, 0, p.Z)) : Vector3.UnitZ);
             vw.Write(n.X); vw.Write(n.Y); vw.Write(n.Z);
         }
 
