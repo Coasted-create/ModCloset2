@@ -50,6 +50,36 @@ public sealed class LooksDesigns(Ipc ipc, Action<string>? log = null) : ILooksDe
         return null;
     }
 
+    public bool Wear(Guid id)
+    {
+        if (!ipc.GlamourerAvailable)
+            return false;
+        var code = ipc.ApplyDesign(id, 0);
+        if (code is Ipc.GlamourerSuccess or Ipc.GlamourerNothingDone)
+            return true;
+        log?.Invoke($"Mod Closet 2 looks: Glamourer did not put a design on (code {code})");
+        return false;
+    }
+
+    public void Delete(Guid id)
+    {
+        if (ipc.GlamourerAvailable)
+            ipc.DeleteDesign(id);
+    }
+
+    /// <summary> The text on the clipboard; null when there is none. </summary>
+    public string? Paste()
+    {
+        try
+        {
+            return ImGui.GetClipboardText();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public bool Copy(string text)
     {
         try

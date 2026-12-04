@@ -153,6 +153,7 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         ResolveKeeps();
         TendBasics();
         TendDesigns();
+        TendWear();
 
         SettleMove();
 
@@ -3204,7 +3205,9 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         // a look's colours are kept with its pieces, in the same step: one Undo takes both back. Whether the Keep worked is
         // known when the wardrobe has run its step: then it counts (LastKept, Steps); if it failed, the try is whole again
         var colours = EndColourTry(true);
-        PushUndo(new UndoEntry { Step = step, What = name, OutfitStep = true, Restore = RestoreColours(colours) });
+        var restoreColours = RestoreColours(colours);
+        var restoreMore    = _keepRestore;
+        PushUndo(new UndoEntry { Step = step, What = name, OutfitStep = true, Restore = restoreMore is null ? restoreColours : () => { restoreColours?.Invoke(); restoreMore(); } });
         _keeping.Add(new PendingKeep(step, _lookTry, colours));
         _lookTry = null;
         SetStatus(unseen is not null ? Loc.F("{0} is on, but it does not show on your character with the options chosen: pick another option above.", unseen)

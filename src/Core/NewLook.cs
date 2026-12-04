@@ -9,6 +9,7 @@ namespace ModCloset2.Core;
 /// <summary> Ids of the steps. </summary>
 public static class NewLookSteps
 {
+    public const string Looks  = "looks";
     public const string Basics = "basics";
     public const string Hair   = "hair";
     public const string Body   = "body";
@@ -54,6 +55,54 @@ public sealed class NewLookStep
 
     /// <summary> The user picked something in this step (it differs from the character as it was). </summary>
     public bool Changed { get; init; }
+
+    /// <summary> What the character had here when the walk began ("" for nothing), and its picture: shown beside what it has now. </summary>
+    public string Before { get; init; } = string.Empty;
+    public string? BeforePicture { get; init; }
+}
+
+/// <summary> Something about the look that will not come out as hoped (a skin made for another body), said while picking. </summary>
+public sealed class NewLookWarning
+{
+    /// <summary> One sentence. </summary>
+    public string Text { get; init; } = string.Empty;
+
+    /// <summary> The step it is about (index into <see cref="INewLook.Steps"/>). </summary>
+    public int Step { get; init; }
+
+    /// <summary> The thing it is about. </summary>
+    public PartKey Part { get; init; }
+
+    /// <summary> The body the thing can be ported to ("Rue"), "" when the closet cannot do that. </summary>
+    public string PortTo { get; init; } = string.Empty;
+}
+
+/// <summary> A look saved before, or a draft of one, as the "My looks" step shows it. </summary>
+public sealed class NewLookSaved
+{
+    /// <summary> Names it for the commands ("look:Name", "draft:Name"). </summary>
+    public string Id { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+
+    /// <summary> A draft: a look that was not finished. </summary>
+    public bool Draft { get; init; }
+
+    /// <summary> What it has, short: "Rue Body · 2 skins · Doll Sculpt · 3 makeups". </summary>
+    public string Text { get; init; } = string.Empty;
+    public string? Picture { get; init; }
+
+    /// <summary> Mods it names that the library does not have (a look that came from someone else). </summary>
+    public IReadOnlyList<string> Missing { get; init; } = Array.Empty<string>();
+
+    /// <summary> It has a Glamourer design, so it can be put on with one click. </summary>
+    public bool CanWear { get; init; }
+
+    /// <summary> The jobs (abbreviations) and seasons (0 spring … 3 winter) it is put on by itself for. </summary>
+    public IReadOnlyList<string> Jobs { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<int> Seasons { get; init; } = Array.Empty<int>();
+
+    /// <summary> "Worn by itself as WHM, in winter", "" when never. </summary>
+    public string When { get; init; } = string.Empty;
 }
 
 /// <summary> One thing that is on (or picked) on a stacking shelf, for the list of layers. </summary>
@@ -107,6 +156,9 @@ public enum BasicsKind : byte
 
     /// <summary> From 0 to 100 (height, bust …). </summary>
     Percent,
+
+    /// <summary> Several things, each on or off by itself (facial features); every option names its own key. </summary>
+    Ticks,
 }
 
 /// <summary> One choice of a chips row. </summary>
@@ -114,6 +166,10 @@ public sealed class BasicsOption
 {
     public int Value { get; init; }
     public string Name { get; init; } = string.Empty;
+
+    /// <summary> Ticks: the key this one sets, and whether it is on. </summary>
+    public string Key { get; init; } = string.Empty;
+    public bool On { get; init; }
 }
 
 /// <summary> One of the character's own numbers, as the Basics step shows it. </summary>
@@ -241,4 +297,69 @@ public interface INewLook
 
     /// <summary> Finish has something to do: a name, and something picked or a design to save. </summary>
     bool CanFinish { get; }
+
+    // ---- what will not come out as hoped ----
+
+    /// <summary> What does not go together in the look as it is now (a skin for another body, a layer that is covered whole). </summary>
+    IReadOnlyList<NewLookWarning> Warnings { get; }
+
+    /// <summary> Ports the thing a warning is about to the look's body (only where its <see cref="NewLookWarning.PortTo"/> says so). </summary>
+    void Port(NewLookWarning warning);
+
+    // ---- before and after ----
+
+    /// <summary> The character shows as it was before the walk (everything picked is off for the moment). </summary>
+    bool Comparing { get; }
+
+    /// <summary> Something was picked, so there is a "before" to show. </summary>
+    bool CanCompare { get; }
+
+    /// <summary> Shows the character as before (true) or with the new look again (false). </summary>
+    void Compare(bool before);
+
+    // ---- looks saved before, and drafts ----
+
+    /// <summary> The drafts, then the saved looks (the newest first). A new list whenever something changed. </summary>
+    IReadOnlyList<NewLookSaved> Saved { get; }
+
+    /// <summary>
+    /// Starts the walk from a draft or a saved look: everything it has is picked. A saved look keeps its name (Finish
+    /// then changes it), or gets a new one (<paramref name="asCopy"/>: a second look made from the first).
+    /// </summary>
+    void Open(string id, bool asCopy);
+
+    /// <summary> Puts a saved look on through its Glamourer design (the walk ends; what was picked is put back). </summary>
+    void Wear(string id);
+
+    /// <summary> Forgets a draft, or a saved look and its Glamourer design. </summary>
+    void Forget(string id);
+
+    /// <summary> Something was picked that a draft could keep. </summary>
+    bool CanSaveDraft { get; }
+
+    /// <summary> Keeps what was picked so far as a draft and ends the walk; the character is as before. </summary>
+    void SaveDraft();
+
+    /// <summary> Writes a saved look as a look pack (a small file that names its mods) and puts its text on the clipboard. </summary>
+    void Share(string id);
+
+    /// <summary> Reads a look pack from the clipboard and saves it as a look (the mods it names must be in the library). </summary>
+    void Import();
+
+    /// <summary> The jobs a look can be worn for by itself: abbreviation and name; empty when the game does not say. </summary>
+    IReadOnlyList<(string Abbreviation, string Name)> Jobs { get; }
+
+    /// <summary> A saved look is put on by itself when this job is taken up (or not any more). </summary>
+    void SetJob(string id, string job, bool on);
+
+    /// <summary> A saved look is put on by itself in this season (0 spring, 1 summer, 2 autumn, 3 winter), or not any more. </summary>
+    void SetSeason(string id, int season, bool on);
+
+    // ---- clothes for the empty slots, proposed ----
+
+    /// <summary> The Clothes step has empty slots and clothes to fill them with. </summary>
+    bool CanSuggest { get; }
+
+    /// <summary> Fills every empty slot with the clothes that go best with what is on (again: the next best). </summary>
+    void Suggest();
 }

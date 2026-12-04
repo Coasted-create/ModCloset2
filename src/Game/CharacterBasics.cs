@@ -19,7 +19,7 @@ public sealed class CharacterBasics(Ipc ipc, GameState game, IDataManager data, 
     private static readonly Dictionary<uint, string> Keys = new()
     {
         [3] = "Height", [5] = "Face", [14] = "Eyebrows", [16] = "EyeShape", [17] = "Nose", [18] = "Jaw", [19] = "Mouth",
-        [21] = "MuscleMass", [22] = "TailShape", [23] = "BustSize",
+        [21] = "MuscleMass", [22] = "TailShape", [23] = "BustSize", [24] = "FacePaint",
     };
 
     private readonly Dictionary<(int Clan, int Gender), IReadOnlyList<BasicsMenu>> _menus = new();
@@ -107,6 +107,9 @@ public sealed class CharacterBasics(Ipc ipc, GameState game, IDataManager data, 
                 continue;
             var count  = (int)menu.SubMenuNum;
             var values = new List<int>(count);
+            // no face paint is a choice too
+            if (key == "FacePaint")
+                values.Add(0);
             if (key is "Face" or "TailShape" || menu.SubMenuType == 1)
             {
                 // each entry names its value through the icons sheet, or counts from 1

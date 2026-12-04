@@ -84,6 +84,15 @@ public interface ILooksDesigns
     /// </summary>
     bool? Update(Guid id, string design)
         => null;
+
+    /// <summary> Puts a design on the player's character (its mods go with it when Glamourer is set to apply them); false when that failed. </summary>
+    bool Wear(Guid id)
+        => false;
+
+    /// <summary> Takes a design away (one the closet made). </summary>
+    void Delete(Guid id)
+    {
+    }
 }
 
 /// <summary> A Keep of a try that started as a look. <see cref="Serial"/> goes up by one with every such Keep. </summary>

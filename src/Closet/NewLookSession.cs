@@ -63,6 +63,9 @@ public sealed partial class ClosetSession
     /// <summary> The design the next Keep takes along (set around a Finish's Keep only). </summary>
     private DesignPlan? _designNext;
 
+    /// <summary> What the Undo of the next Keep also does (a Finish's Basics go back; set around its Keep only). </summary>
+    private Action? _keepRestore;
+
     private static string DesignNameOf(string name)
         => Loc.F("Closet · {0}", name);
 
@@ -184,8 +187,13 @@ public sealed partial class ClosetSession
 
             // a look saved again under its name takes its design over
             var old = _data.NewLooks.FirstOrDefault(l => l.Name.Equals(plan.Name, StringComparison.CurrentCultureIgnoreCase));
+            saved.SavedUtc = _now();
             if (old is not null)
+            {
                 saved.DesignId = old.DesignId;
+                saved.Jobs     = old.Jobs;
+                saved.Seasons  = old.Seasons;
+            }
             var off = OthersOff(saved.Mods.Select(m => m.Mod).ToHashSet(StringComparer.OrdinalIgnoreCase));
             if (!WriteDesign(saved, off))
             {
@@ -361,10 +369,11 @@ public sealed partial class ClosetSession
         }
     }
 
-    private sealed class NewLookWalk(ClosetSession s) : INewLook
+    private sealed partial class NewLookWalk(ClosetSession s) : INewLook
     {
         private static readonly (string Id, string Name, string Hint, string Icon, string[] Shelves)[] Plan =
         {
+            (NewLookSteps.Looks, "My looks", "Start from scratch with Next, pick up a draft, or change a look you saved.", "looks", Array.Empty<string>()),
             (NewLookSteps.Basics, "Basics", "Who the look is for. A new gender or clan takes off what you picked so far.", Pieces.Face, Array.Empty<string>()),
             (NewLookSteps.Hair, "Hair", "Pick the hair.", Pieces.Hair, new[] { Pieces.Hair }),
             (NewLookSteps.Body, "Body", "Pick the body everything else is made for.", Pieces.Bodies, new[] { Pieces.Bodies }),
@@ -405,11 +414,16 @@ public sealed partial class ClosetSession
             _named    = false;
             _noDesign = false;
             _shown.Clear();
+            _compare = null;
+            _suggested.Clear();
+            _suggestRound = 0;
             Active = true;
             _step  = -1;
             if (s._search.Length > 0)
                 s.Search = string.Empty;
-            Go(FirstOpen(0, 1));
+            ReadBefore();
+            // with something saved, the walk opens on it; else on the first step with something to pick
+            Go(s._data.NewLooks.Count > 0 || s._data.NewLookDrafts.Count > 0 ? 0 : FirstOpen(1, 1));
         }
 
         public void Cancel()
@@ -431,21 +445,31 @@ public sealed partial class ClosetSession
             var numbers = ChangedNumbers().ToDictionary(k => k, k => _numNow[k]);
             var colours = ChangedColours().ToDictionary(k => k, k => _colNow[k]);
             var plan = AsDesign ? new DesignPlan(name, DesignParts(), numbers, colours) : null;
+            // Undo takes the Basics back with the rest: what the character had goes on again
+            var wasNumbers = numbers.Keys.ToDictionary(k => k, k => _numWas[k]);
+            var wasColours = colours.Keys.ToDictionary(k => k, k => _colWas[k]);
+            Action? basicsBack = wasNumbers.Count > 0 || wasColours.Count > 0 ? () => s.QueueBasics(wasNumbers, wasColours, TriesThen.Leave) : null;
             End(restore: false);
+            // the draft it was made from is done
+            if (s._data.NewLookDrafts.RemoveAll(d => d.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase)) > 0)
+                s._save();
             if (any)
             {
                 // the design is made from what is on once the Keep has run (not at all when it failed)
-                s._designNext = plan;
+                s._designNext  = plan;
+                s._keepRestore = basicsBack;
                 s.KeepNamed(name.Length > 0 ? name : Loc.T("New look"));
-                s._designNext = null;
-            }
-            else if (plan is not null)
-            {
-                s._designDue = plan;
+                s._designNext  = null;
+                s._keepRestore = null;
             }
             else
             {
-                s.SetStatus(numbers.Count > 0 || colours.Count > 0 ? Loc.T("Your new basics stay on.") : Loc.T("Nothing was changed."), false);
+                if (basicsBack is not null)
+                    s.PushUndo(new UndoEntry { Restore = basicsBack, What = name.Length > 0 ? name : Loc.T("New look") });
+                if (plan is not null)
+                    s._designDue = plan;
+                else
+                    s.SetStatus(numbers.Count > 0 || colours.Count > 0 ? Loc.T("Your new basics stay on.") : Loc.T("Nothing was changed."), false);
             }
         }
 
@@ -542,7 +566,7 @@ public sealed partial class ClosetSession
         }
 
         public bool CanFinish
-            => Active && !BasicsBusy && Name.Trim().Length > 0 && (HasChanges || AsDesign && DesignParts().Count > 0);
+            => Active && !BasicsBusy && !Comparing && Name.Trim().Length > 0 && (HasChanges || AsDesign && DesignParts().Count > 0);
 
         /// <summary>
         /// The parts the design turns on, the lowest layer first: everything the look has on the body shelves (what was on
@@ -565,8 +589,13 @@ public sealed partial class ClosetSession
         /// <summary> Everything was put back from elsewhere (the window closed): the new look is over. </summary>
         public void Stopped()
         {
-            if (Active)
-                End(restore: true);
+            if (!Active)
+                return;
+            // what was picked is not lost with the window: it waits as a draft
+            var kept = HasChanges && KeepDraft();
+            End(restore: true);
+            if (kept)
+                s.SetStatus(Loc.T("Your new look was put back and waits as a draft: New look, My looks."), false);
         }
 
         /// <summary>
@@ -575,7 +604,8 @@ public sealed partial class ClosetSession
         /// </summary>
         private void End(bool restore)
         {
-            Active = false;
+            Active   = false;
+            _compare = null;
             if (restore && _basicsKnown)
             {
                 var numbers = ChangedNumbers().ToDictionary(k => k, k => _numWas[k]);
@@ -603,7 +633,7 @@ public sealed partial class ClosetSession
             => s.ShelfParts(shelf).Count > 0;
 
         private bool IsEmpty(int step)
-            => Plan[step].Id == NewLookSteps.Basics ? !_basicsKnown && _readDue is null : Plan[step].Shelves.Length > 0 && !Plan[step].Shelves.Any(HasMods);
+            => Plan[step].Id == NewLookSteps.Looks ? false : Plan[step].Id == NewLookSteps.Basics ? !_basicsKnown && _readDue is null : Plan[step].Shelves.Length > 0 && !Plan[step].Shelves.Any(HasMods);
 
         /// <summary> The first step from here (in this direction) that has something to pick; the last one is Finish. </summary>
         private int FirstOpen(int from, int direction)
@@ -687,7 +717,7 @@ public sealed partial class ClosetSession
                 if (filled.Contains(slot))
                     continue;
                 var gear = Game.GearSlots.Worn[slot];
-                empty.Add(gear.Id == Wear.WearRules.LeftRingId ? Pieces.RingsLeft : PartBuilder.ShelfOf(gear.Socket));
+                empty.Add(gear.Id == ModCloset2.Wear.WearRules.LeftRingId ? Pieces.RingsLeft : PartBuilder.ShelfOf(gear.Socket));
             }
 
             return empty;
@@ -768,6 +798,8 @@ public sealed partial class ClosetSession
                             : plan.Shelves.Any(Stacking) ? Loc.F("{0} layers", has.Count) : Loc.F("{0} things", has.Count),
                         Picture = has.Count > 0 ? s.PictureOf(has[0].Part) : null,
                         Changed = plan.Id == NewLookSteps.Basics ? _basicsKnown && (ChangedNumbers().Any() || ChangedColours().Any()) : plan.Shelves.Any(ChangedOn),
+                        Before        = _beforeOf.TryGetValue(plan.Id, out var before) ? before.Text : string.Empty,
+                        BeforePicture = _beforeOf.TryGetValue(plan.Id, out before) ? before.Picture : null,
                     });
                 }
 
@@ -837,7 +869,7 @@ public sealed partial class ClosetSession
             get
             {
                 s.Sync();
-                return s._tries.Count > 0 || s._basicsPut is { Held.Count: > 0 } || _basicsKnown && (ChangedNumbers().Any() || ChangedColours().Any());
+                return s._tries.Count > 0 || _compare is { Count: > 0 } || s._basicsPut is { Held.Count: > 0 } || _basicsKnown && (ChangedNumbers().Any() || ChangedColours().Any());
             }
         }
 
@@ -861,6 +893,17 @@ public sealed partial class ClosetSession
         private static readonly (string Key, string Name)[] FaceRows =
         {
             ("Face", "Face"), ("Eyebrows", "Eyebrows"), ("EyeShape", "Eyes"), ("Nose", "Nose"), ("Jaw", "Jaw"), ("Mouth", "Mouth"),
+        };
+
+        private static readonly (string Key, string Name)[] FeatureTicks =
+        {
+            ("FacialFeature1", "1"), ("FacialFeature2", "2"), ("FacialFeature3", "3"), ("FacialFeature4", "4"), ("FacialFeature5", "5"),
+            ("FacialFeature6", "6"), ("FacialFeature7", "7"), ("LegacyTattoo", "Tattoo"),
+        };
+
+        private static readonly (string Key, string Name)[] OtherTicks =
+        {
+            ("FacePaintReversed", "Paint mirrored"), ("Lipstick", "Lipstick"), ("SmallIris", "Small iris"), ("Highlights", "Highlights"),
         };
 
         private static readonly (string Key, string Name)[] BodyRows =
@@ -979,7 +1022,7 @@ public sealed partial class ClosetSession
                         return null;
                     var menu = menus.FirstOrDefault(m => m.Key == key);
                     // the game's character maker has no such thing for this clan (a tail, a bust)
-                    if (menus.Count > 0 && menu is null)
+                    if (menus.Count > 0 && menu is null && key != "FacePaint")
                         return null;
                     var label = menu is { Label.Length: > 0 } ? menu.Label : Loc.T(name);
                     if (menu?.Percent ?? key is "Height" or "BustSize" or "MuscleMass")
@@ -990,12 +1033,29 @@ public sealed partial class ClosetSession
                     return new BasicsRow
                     {
                         Key = key, Name = label, Kind = BasicsKind.Steps, Value = value, Changed = Changed(key),
-                        Text = menu is null || at < 0 ? value.ToString() : Loc.F("{0} of {1}", at + 1, menu.Values.Count),
+                        Text = key == "FacePaint" && value == 0 ? Loc.T("None")
+                            : menu is null || at < 0 ? value.ToString()
+                            : key == "FacePaint" ? Loc.F("{0} of {1}", at, menu.Values.Count - 1) : Loc.F("{0} of {1}", at + 1, menu.Values.Count),
                     };
+                }
+
+                // things that are on or off, each by itself (Glamourer: 0 is off, anything else on)
+                BasicsRow? Ticks(string name, (string Key, string Name)[] keys)
+                {
+                    var options = keys.Where(k => _numNow.ContainsKey(k.Key))
+                        .Select(k => new BasicsOption { Key = k.Key, Name = Loc.T(k.Name), On = Num(k.Key) != 0 }).ToList();
+                    return options.Count == 0 ? null
+                        : new BasicsRow { Key = name, Name = Loc.T(name), Kind = BasicsKind.Ticks, Options = options, Changed = keys.Any(k => (_numWas.GetValueOrDefault(k.Key) != 0) != (Num(k.Key) != 0)) };
                 }
 
                 var groups = new List<BasicsGroup> { new() { Name = Loc.T("Who"), Rows = who } };
                 var face   = FaceRows.Select(r => Row(r.Key, r.Name)).Where(r => r is not null).Select(r => r!).ToList();
+                if (Row("FacePaint", "Face paint") is { } paint)
+                    face.Add(paint);
+                if (Ticks("Features", FeatureTicks) is { } features)
+                    face.Add(features);
+                if (Ticks("Also", OtherTicks) is { } other)
+                    face.Add(other);
                 if (face.Count > 0)
                     groups.Add(new BasicsGroup { Name = Loc.T("Face"), Rows = face });
                 var body = BodyRows.Where(r => r.Key != "BustSize" || gender == 1).Select(r => Row(r.Key, r.Name)).Where(r => r is not null).Select(r => r!).ToList();
@@ -1043,6 +1103,14 @@ public sealed partial class ClosetSession
         {
             if (!MayChange() || !_numNow.TryGetValue(key, out var now) || now == value)
                 return;
+            // something that is on or off: Glamourer's "on" is 255
+            if (FeatureTicks.Concat(OtherTicks).Any(k => k.Key == key))
+            {
+                value = value != 0 ? 255 : 0;
+                if (now != 0 == (value != 0))
+                    return;
+            }
+
             s.Sync();
             var put = new Dictionary<string, int> { [key] = value };
             var who = key is "Gender" or "Clan";
