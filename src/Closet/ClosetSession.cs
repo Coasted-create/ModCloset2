@@ -2673,7 +2673,9 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         var lead = LeadOf(part);
         // a ring makes room on its own finger only: the other hand keeps what is tried there
         var hand = part.Socket == Socket.Rings && _byKey.TryGetValue(part, out var ring) ? TryHand(ring) : Hands.Both;
-        _tries.RemoveAll(t => SameLayer(t.Key, part) && (part.Socket != Socket.Rings || HasHand(t.Hand, hand))
+        // (a new look's skin and makeup stack: what is tried there stays, and only a take-off of this very part goes)
+        var stacks = StacksNow(part);
+        _tries.RemoveAll(t => (stacks ? t.Key == part : SameLayer(t.Key, part) && (part.Socket != Socket.Rings || HasHand(t.Hand, hand)))
          || !t.Nothing && t.Key != part && LeadOf(t.Key) == lead);
         _tries.Add(new TryEntry { Key = part, Version = _data.Versions.GetValueOrDefault(part.ToString()), Hand = hand });
         UseOf(part).TriedUtc = _now();
@@ -2753,6 +2755,7 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
     /// <summary> Sends the whole try list to the wardrobe (it replaces what was tried before). </summary>
     private void PreviewTries()
     {
+        _newLookWalk?.BeforePreview();
         if (_tries.Count == 0)
             _wardrobe.PutBack();
         else
@@ -3153,6 +3156,10 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
     }
 
     public void Keep()
+        => KeepNamed(null);
+
+    /// <param name="named"> What the step is called in the history and the status line (null: what is tried). </param>
+    private void KeepNamed(string? named)
     {
         Sync();
         // a "Wear on" waiting for a move is not made after a Keep (it would try or move something after it)
@@ -3166,7 +3173,7 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         }
 
         var now  = _now();
-        var name = _trying.Name.Length > 0 ? _trying.Name : NameOf(_tries[0].Key);
+        var name = named ?? (_trying.Name.Length > 0 ? _trying.Name : NameOf(_tries[0].Key));
         var step = Guid.NewGuid();
         var requests = TryRequests(keep: true);
         _wardrobe.Keep(step, Loc.F("Keep {0}", name), requests);
@@ -3266,6 +3273,8 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
     public void PutBack()
     {
         Sync();
+        // a new look is the try: putting everything back (the window closing, too) ends it
+        _newLookWalk?.Stopped();
         // a "Wear on" waiting for a move is not made after the user put everything back
         _nextMove = null;
         EndColourTry(false);

@@ -140,6 +140,9 @@ public sealed partial class WindowFace
     {
         var t     = _s.Trying;
         var wants = GameKeys.None;
+        // a new look is one long try that ends with its own buttons: Enter, Esc, the arrows and Ctrl+Z are left to the game
+        if (Walk is not null)
+            return _mainUi.PopupId.Length > 0 || _panelUi.PopupId.Length > 0 ? GameKeys.Escape : GameKeys.None;
         if (t.Active)
             wants |= GameKeys.Enter | GameKeys.Escape;
         if (_mainUi.PopupId.Length > 0 || _panelUi.PopupId.Length > 0 || _mainUi.Drag is not null || _slimSearch)
@@ -207,7 +210,9 @@ public sealed partial class WindowFace
             _lastSearch   = _s.Search;
         }
 
-        if (IsSlim)
+        if (Walk is { } walk)
+            DrawNewLook(b, walk);
+        else if (IsSlim)
             DrawSlim(b);
         else
             DrawWide(b);
@@ -369,6 +374,12 @@ public sealed partial class WindowFace
         {
             lead = new Rect(undo.X - P(10) - P(36), undo.Y, P(36), P(36));
             SaveLookButton(lead);
+        }
+
+        if (_s.NewLook is not null)
+        {
+            lead = new Rect(lead.X - P(10) - P(36), undo.Y, P(36), P(36));
+            NewLookButton(lead);
         }
 
         var title  = Loc.T("Mod Closet");
@@ -591,6 +602,9 @@ public sealed partial class WindowFace
 
     private void Keys()
     {
+        // a new look ends with Finish or Cancel, never by a key pressed for something else
+        if (Walk is not null)
+            return;
         var trying = _s.Trying;
         if (_ui.Key(Key.Escape))
         {

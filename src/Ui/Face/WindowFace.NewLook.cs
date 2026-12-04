@@ -1,0 +1,474 @@
+using System.Numerics;
+using ModCloset2.Core;
+using ModCloset2.Ui.Canvas;
+using ModCloset2.Ui.Widgets;
+
+namespace ModCloset2.Ui.Face;
+
+/// <summary>
+/// "New look" (<see cref="INewLook"/>): while one is being made, the window shows its steps where the shelves are. The
+/// rail lists the steps with what the look has in each; the right side is the step's shelf (the closet's own cards,
+/// filters and "Wearing" strip), on Skin and Makeup with the list of layers in their order, and on Finish the whole look
+/// line by line. The bar at the bottom goes back and on; Cancel sits in the top bar. Every command is the session's.
+/// </summary>
+public sealed partial class WindowFace
+{
+    /// <summary> A new look is being made: the window shows its steps. </summary>
+    private INewLook? Walk
+        => _s.NewLook is { Active: true } walk ? walk : null;
+
+    /// <summary> The top bar's button that starts a new look. </summary>
+    private void NewLookButton(Rect r)
+    {
+        Stats.Places["new-look"] = r;
+        if (_s.NewLook is not { } walk)
+            return;
+        var ready = _s.Scan.Ready && _s.Scan.Problem.Length == 0;
+        if (Painter.IconButton(_ui, "new-look", r, Icons.Plus, Loc.T("New look: build a character step by step"), ready).Clicked)
+        {
+            ClosePanel();
+            _view = View.Shelf;
+            walk.Start();
+            _ui.SetScroll("grid", 0);
+        }
+    }
+
+    private void DrawNewLook(Rect b, INewLook walk)
+    {
+        // the steps are shelves of the closet: no colours board or looks under them
+        _view = View.Shelf;
+        var steps = walk.Steps;
+        var step  = Math.Clamp(walk.Step, 0, Math.Max(0, steps.Count - 1));
+        var top   = new Rect(b.X, b.Y, b.W, P(56));
+        NewLookTop(top, walk);
+        var body = new Rect(b.X, top.Bottom, b.W, b.H - top.H);
+        if (steps.Count == 0)
+            return;
+
+        if (IsSlim)
+        {
+            // too narrow for the steps beside the cards: say so, with the two ways out
+            var lh  = _c.LineHeight(Theme.Body);
+            var box = new Rect(body.X + P(16), body.Y + P(24), body.W - P(32), lh * 3);
+            var y   = box.Y;
+            foreach (var line in Painter.Wrap(_c, Loc.T("A new look needs the wide window."), box.W, Theme.Body, 3))
+            {
+                _c.Text(new Vector2(box.X, y), line, Theme.Body, Theme.Text);
+                y += lh;
+            }
+
+            var wide = new Rect(box.X, y + P(12), Painter.ButtonWidth(_c, Loc.T("Make it wide"), Theme.BodyBold, P(18)), P(38));
+            Stats.Places["new-look-wide"] = wide;
+            if (Painter.Button(_ui, "new-look-wide", wide, Loc.T("Make it wide"), ButtonKind.Primary).Clicked)
+                SwitchTo(false);
+            return;
+        }
+
+        var rail  = new Rect(body.X, body.Y, P(284), body.H);
+        var right = new Rect(rail.Right, body.Y, body.W - rail.W, body.H);
+        NewLookRail(rail, walk, steps, step);
+
+        var x      = right.X + P(24);
+        var w      = right.W - P(48);
+        var bar    = new Rect(x, right.Bottom - P(18) - P(60), w, P(60));
+        var header = new Rect(x, right.Y + P(16), w, P(40));
+        var here   = steps[step];
+        var shelf  = walk.Shelf;
+        HeaderText(header, here.Name, shelf.Length > 0 ? _s.Cards.Count : null, false);
+        var y2 = header.Bottom + P(2);
+        Painter.TextIn(_c, new Rect(x, y2, w, P(22)), Painter.Fit(_c, here.Hint, w, Theme.Body), Theme.Body, Theme.Muted);
+        y2 += P(22) + P(12);
+
+        if (shelf.Length == 0)
+        {
+            // the panel beside the closet is about a shelf: none here
+            if (_panelOpen)
+                ClosePanel();
+            NewLookSummary(new Rect(x, y2, w, bar.Y - P(14) - y2), walk);
+        }
+        else
+        {
+            if (here.Shelves.Count > 1)
+            {
+                NewLookShelves(new Rect(x, y2, w, P(30)), walk, here, shelf);
+                y2 += P(30) + P(10);
+            }
+
+            if (ShownFilters().Count > 0)
+                y2 += FilterRow(x, y2, w, P(30)) + P(10);
+
+            if (here.Stacks)
+            {
+                var layers = walk.Layers;
+                var h      = LayersHeight(layers.Count);
+                NewLookLayers(new Rect(x, y2, w, h), walk, layers);
+                y2 += h;
+            }
+            else
+            {
+                WearingWide(new Rect(x, y2, w, P(72)));
+                y2 += P(72);
+            }
+
+            Grid(new Rect(x, y2, w, bar.Y - P(14) - y2), false);
+        }
+
+        NewLookBar(bar, walk, steps, step);
+        Toast(new Rect(x, right.Y, w, right.H), bar.Y);
+    }
+
+    private void NewLookTop(Rect bar, INewLook walk)
+    {
+        _c.FillRect(new Rect(bar.X, bar.Bottom - 1, bar.W, 1), Theme.Line);
+        var text   = Loc.T("Cancel");
+        var w      = Painter.ButtonWidth(_c, text, Theme.Body, P(16));
+        var cancel = new Rect(bar.Right - P(16) - w, bar.Center.Y - P(18), w, P(36));
+        Stats.Places["new-look-cancel"] = cancel;
+        var resp = Painter.Button(_ui, "new-look-cancel", cancel, text, ButtonKind.Outline);
+        _ui.Tip("new-look-cancel", cancel, Loc.T("Stop making this look: your character is as before"));
+        var left  = bar.X + P(20);
+        var title = Loc.T("New look");
+        var style = IsSlim ? Theme.Title.Sized(22) : Theme.Title;
+        var tw    = Painter.TextIn(_c, new Rect(left, bar.Y, cancel.X - P(12) - left, bar.H), title, style, Theme.Accent);
+        var who   = walk.Who;
+        if (who.Length > 0 && !IsSlim)
+            Painter.TextIn(_c, new Rect(left + tw + P(16), bar.Y + P(4), cancel.X - P(12) - left - tw - P(16), bar.H), Loc.F("for {0}", who), Theme.Body, Theme.Muted);
+        if (resp.Clicked)
+        {
+            ClosePanel();
+            walk.Cancel();
+        }
+    }
+
+    /// <summary> The steps, where the shelves are: a number (or a picture of what the look has there), the name, and what is picked. </summary>
+    private void NewLookRail(Rect r, INewLook walk, IReadOnlyList<NewLookStep> steps, int at)
+    {
+        _c.FillRect(r, Theme.Rail, BottomRounding, Corners.BottomLeft);
+        _c.FillRect(new Rect(r.Right - 1, r.Y, 1, r.H), Theme.Line);
+        Stats.Rail = r;
+        var inner = new Rect(r.X + P(10), r.Y + P(12), r.W - P(20) - 1, r.H - P(24));
+        var y     = inner.Y;
+        for (var i = 0; i < steps.Count; ++i)
+        {
+            var s   = steps[i];
+            var row = new Rect(inner.X, y, inner.W, P(48));
+            y += P(52);
+            var id = "new-look-step/" + s.Id;
+            Stats.Places[id] = row;
+            var resp = _ui.Interact(id, row, !s.Empty);
+            if (i == at)
+                _c.FillRect(row, Theme.Picked, P(8));
+            else if (resp.Hovered && !s.Empty)
+                _c.FillRect(row, Theme.HoverWash, P(8));
+
+            var fade  = s.Empty ? 0.45f : 1f;
+            var thumb = new Rect(row.X + P(8), row.Center.Y - P(16), P(32), P(32));
+            if (s.Chosen.Length > 0 && !string.IsNullOrEmpty(s.Picture) && _c.Picture(s.Picture, thumb, P(8)))
+            {
+                // its picture says it
+            }
+            else if (s.Chosen.Length > 0)
+            {
+                _c.FillRect(thumb, Theme.Tint(s.Chosen), P(8));
+                Painter.Icon(_c, s.Icon, thumb.Center, P(16), Theme.Text, 1.8f);
+            }
+            else
+            {
+                _c.StrokeRect(thumb, Theme.EdgeStrong.Fade(fade), P(8), Math.Max(1, _u), Corners.All, P(3), P(2));
+                Painter.TextIn(_c, thumb, (i + 1).ToString(), Theme.BodyBold, (i == at ? Theme.Accent : Theme.Muted).Fade(fade), 0.5f);
+            }
+
+            var tx = thumb.Right + P(10);
+            var tw = row.Right - P(8) - tx - (s.Changed ? P(14) : 0);
+            var chosen = s.Empty ? Loc.T("No mods for this yet") : s.Chosen.Length > 0 ? s.Chosen : s.Shelves.Count > 0 ? Loc.T("As it is") : string.Empty;
+            if (chosen.Length > 0)
+            {
+                var nameH = _c.LineHeight(Theme.BodyMedium);
+                var subH  = _c.LineHeight(Theme.Small);
+                var ty    = row.Center.Y - (nameH + subH) / 2;
+                Painter.TextIn(_c, new Rect(tx, ty, tw, nameH), s.Name, Theme.BodyMedium, (i == at ? Theme.Accent : Theme.Text).Fade(fade));
+                Painter.TextIn(_c, new Rect(tx, ty + nameH, tw, subH), Painter.Fit(_c, chosen, tw, Theme.Small), Theme.Small, Theme.Muted.Fade(fade));
+            }
+            else
+            {
+                Painter.TextIn(_c, new Rect(tx, row.Y, tw, row.H), s.Name, Theme.BodyMedium, i == at ? Theme.Accent : Theme.Text);
+            }
+
+            // a dot for a step the user picked something in
+            if (s.Changed)
+                _c.FillCircle(new Vector2(row.Right - P(12), row.Center.Y), P(3.5f), Theme.Accent);
+            if (s.Empty)
+                _ui.Tip(id, row, Loc.T("None of your mods belongs here yet."));
+            else if (s.Chosen.Length > 0)
+                _ui.Tip(id, row, Loc.F("{0}: {1}", s.Name, s.Chosen));
+            if (resp.Clicked && i != at)
+                GoStep(walk, i);
+        }
+    }
+
+    private void GoStep(INewLook walk, int step)
+    {
+        walk.Go(step);
+        _ui.SetScroll("grid", 0);
+        _ui.SetScroll("new-look-summary", 0);
+        _nav = -1;
+    }
+
+    /// <summary> A step with several shelves (Extras): one chip each, the shown one picked. </summary>
+    private void NewLookShelves(Rect r, INewLook walk, NewLookStep step, string shown)
+    {
+        var x = r.X;
+        foreach (var shelf in step.Shelves)
+        {
+            var w   = P(12) + P(14) + P(6) + _c.Measure(shelf.Name, Theme.Caption).X + P(14);
+            var box = new Rect(x, r.Y, w, r.H);
+            var id  = "new-look-shelf/" + shelf.Id;
+            Stats.Places[id] = box;
+            var picked = shelf.Id == shown;
+            var resp   = _ui.Interact(id, box, !picked);
+            _c.FillRect(box, picked ? Theme.Picked : resp.Hovered ? Theme.HoverWash : Colr.Transparent, box.H / 2);
+            if (!picked)
+                _c.StrokeRect(box, Theme.Edge, box.H / 2, Math.Max(1, _u));
+            Painter.Icon(_c, shelf.Icon, new Vector2(box.X + P(12) + P(7), box.Center.Y), P(14), picked ? Theme.Accent : Theme.Muted, 1.8f);
+            Painter.TextIn(_c, new Rect(box.X + P(12) + P(14) + P(6), box.Y, w, box.H), shelf.Name, Theme.Caption, picked ? Theme.Accent : Theme.Text);
+            if (resp.Clicked)
+            {
+                walk.Show(shelf.Id);
+                _ui.SetScroll("grid", 0);
+            }
+
+            x += w + P(8);
+        }
+    }
+
+    // ---- the layers of a stacking step ----
+
+    private const int LayersShown = 4;
+
+    private float LayersHeight(int count)
+        => P(34) + Math.Max(1, Math.Min(count, LayersShown)) * P(40) + P(8);
+
+    /// <summary>
+    /// The layers of Skin or Makeup, the top one first: each with its picture and name, arrows to move it up or down, and
+    /// a × that takes it out (one that was on comes off with Finish, and says so until then). A click on a layer opens
+    /// the options panel on it.
+    /// </summary>
+    private void NewLookLayers(Rect r, INewLook walk, IReadOnlyList<NewLookLayer> layers)
+    {
+        Stats.Places["new-look-layers"] = r;
+        _c.FillRect(r, Theme.Rail, P(12));
+        var live  = layers.Count(l => !l.ComingOff);
+        var label = live == 0 ? Loc.T("Layers") : live == 1 ? Loc.T("1 layer") : Loc.F("{0} layers · the top one wins", live);
+        Painter.TextIn(_c, new Rect(r.X + P(16), r.Y + P(8), r.W - P(32), P(22)), label, Theme.Label, Theme.Muted);
+        var view = new Rect(r.X, r.Y + P(34), r.W, r.H - P(34) - P(8));
+        if (layers.Count == 0)
+        {
+            Painter.TextIn(_c, new Rect(view.X + P(16), view.Y, view.W - P(32), P(40)), Loc.T("Nothing on here yet. Click a mod below to add it."), Theme.Body, Theme.Muted);
+            return;
+        }
+
+        var content = layers.Count * P(40);
+        var scroll  = _ui.Scroll("new-look-layers", view, content, P(40));
+        _ui.PushClip(view);
+        for (var i = 0; i < layers.Count; ++i)
+        {
+            var row = new Rect(view.X + P(8), view.Y + i * P(40) - scroll, view.W - P(16), P(38));
+            if (row.Bottom < view.Y || row.Y > view.Bottom)
+                continue;
+            LayerRow(row, walk, layers[i], i);
+        }
+
+        _ui.PopClip();
+        _ui.ScrollBar("new-look-layers", view, content, 4);
+    }
+
+    private void LayerRow(Rect row, INewLook walk, NewLookLayer layer, int index)
+    {
+        var id = "new-look-layer/" + layer.Key;
+        Stats.Places[id] = row;
+        // the buttons at the right end first, so the row's own click is what is left
+        var x     = row.Right - P(6) - P(28);
+        var close = new Rect(x, row.Center.Y - P(14), P(28), P(28));
+        var down  = new Rect(close.X - P(4) - P(28), close.Y, P(28), P(28));
+        var up    = new Rect(down.X - P(4) - P(28), close.Y, P(28), P(28));
+        var busy  = _s.Trying.Busy;
+        var cr    = _ui.Interact(id + "/x", close, !busy);
+        var dr    = layer.ComingOff ? default : _ui.Interact(id + "/down", down, layer.CanLower && !busy);
+        var ur    = layer.ComingOff ? default : _ui.Interact(id + "/up", up, layer.CanRaise && !busy);
+        var resp  = _ui.Interact(id, row with { W = (layer.ComingOff ? close.X : up.X) - P(6) - row.X }, !layer.ComingOff);
+        if (resp.Hovered && !layer.ComingOff)
+            _c.FillRect(row, Theme.HoverWash, P(8));
+
+        var fade  = layer.ComingOff ? 0.45f : 1f;
+        var place = new Rect(row.X + P(8), row.Y, P(18), row.H);
+        Painter.TextIn(_c, place, (index + 1).ToString(), Theme.SmallBold, Theme.Muted.Fade(fade), 0.5f);
+        var thumb = new Rect(place.Right + P(8), row.Center.Y - P(14), P(28), P(28));
+        PictureTile(id, layer.Key, thumb, layer.Picture, layer.Icon, layer.Name, P(6), Corners.All, P(14), 1.6f);
+        if (layer.ComingOff)
+            _c.FillRect(thumb, Theme.Rail.Fade(0.55f), P(6));
+
+        var note  = layer.ComingOff ? Loc.T("comes off") : layer.Kept ? Loc.T("on") : string.Empty;
+        var noteW = note.Length > 0 ? _c.Measure(note, Theme.Small).X + P(12) : 0;
+        var right = (layer.ComingOff ? close.X : up.X) - P(10);
+        var tx    = thumb.Right + P(10);
+        var name  = Painter.Fit(_c, layer.Name, right - tx - noteW, Theme.BodyMedium);
+        var nw    = Painter.TextIn(_c, new Rect(tx, row.Y, right - tx - noteW, row.H), name, Theme.BodyMedium, Theme.Text.Fade(fade));
+        if (layer.ComingOff)
+            _c.FillRect(new Rect(tx, row.Center.Y, nw, Math.Max(1, _u)), Theme.Muted);
+        if (note.Length > 0)
+            Painter.TextIn(_c, new Rect(tx + nw + P(12), row.Y, noteW, row.H), note, Theme.Small, layer.ComingOff ? Theme.Gold : Theme.Good);
+        if (name != layer.Name)
+            _ui.Tip(id, row, layer.Name);
+
+        if (layer.ComingOff)
+        {
+            // one way back: it stays after all
+            if (cr.Hovered)
+                _c.FillRect(close, Theme.Picked, P(8));
+            Painter.Icon(_c, Icons.Undo, close.Center, P(14), cr.Hovered ? Theme.Text : Theme.Muted, 1.8f);
+            _ui.Tip(id + "/x", close, Loc.T("Keep it on after all"));
+            if (cr.Clicked)
+                walk.Restore(layer.Key);
+            return;
+        }
+
+        LayerArrow(id + "/up", up, ur, layer.CanRaise, true);
+        LayerArrow(id + "/down", down, dr, layer.CanLower, false);
+        if (cr.Hovered)
+            _c.FillRect(close, Theme.Picked, P(8));
+        Painter.Icon(_c, Icons.Close, close.Center, P(13), cr.Hovered ? Theme.Text : Theme.Muted, 2);
+        _ui.Tip(id + "/x", close, layer.Kept ? Loc.T("Take it off") : Loc.T("Take it out of the look"));
+        if (ur.Clicked && layer.CanRaise)
+            walk.Raise(layer.Key);
+        else if (dr.Clicked && layer.CanLower)
+            walk.Lower(layer.Key);
+        else if (cr.Clicked)
+            walk.Remove(layer.Key);
+        else if (resp.Clicked)
+            OpenPanelOn(layer.Key);
+    }
+
+    /// <summary> An arrow of a layer's row: the chevron turned up or down, faint when the layer cannot go that way. </summary>
+    private void LayerArrow(string id, Rect box, Response resp, bool enabled, bool up)
+    {
+        if (resp.Hovered && enabled)
+            _c.FillRect(box, Theme.Picked, P(8));
+        var fg = !enabled ? Theme.Muted.Fade(0.3f) : resp.Hovered ? Theme.Text : Theme.Muted;
+        _c.PushRotation(up ? 180 : 0, box.Center);
+        Painter.Icon(_c, Icons.ChevronD, box.Center, P(14), fg, 2);
+        _c.PopRotation();
+        if (enabled)
+            _ui.Tip(id, box, up ? Loc.T("Move up: it then wins over the one it passes") : Loc.T("Move down"));
+    }
+
+    // ---- Finish: the whole look, line by line ----
+
+    private void NewLookSummary(Rect r, INewLook walk)
+    {
+        Stats.Places["new-look-summary"] = r;
+        var lines = walk.Summary;
+        var note  = Loc.T("Finish keeps this look on your character, as Keep does in the closet. One Undo takes all of it back.");
+        var noteLines = Painter.Wrap(_c, note, r.W - P(32), Theme.Caption, 3);
+        var noteH = P(20) + noteLines.Count * _c.LineHeight(Theme.Caption);
+        var view  = new Rect(r.X, r.Y, r.W, r.H - noteH - P(10));
+        if (lines.Count == 0)
+        {
+            Message(view, Loc.T("Nothing picked yet."), Loc.T("Go back to a step and click a mod to put it on."), Icons.Nothing, Theme.Muted);
+        }
+        else
+        {
+            var content = lines.Count * P(48);
+            var scroll  = _ui.Scroll("new-look-summary", view, content, P(96));
+            _ui.PushClip(view);
+            var placeW = P(110);
+            for (var i = 0; i < lines.Count; ++i)
+            {
+                var line = lines[i];
+                var row  = new Rect(view.X, view.Y + i * P(48) - scroll, view.W, P(44));
+                if (row.Bottom < view.Y || row.Y > view.Bottom)
+                    continue;
+                var id   = "new-look-line/" + i;
+                var resp = _ui.Interact(id, row);
+                _c.FillRect(row, resp.Hovered ? Theme.Picked : Theme.Card, P(10));
+                var off = line.ComingOff;
+                Painter.TextIn(_c, new Rect(row.X + P(14), row.Y, placeW, row.H), line.Place, Theme.Label, Theme.Muted);
+                var thumb = new Rect(row.X + P(14) + placeW, row.Center.Y - P(16), P(32), P(32));
+                PictureTile(id, null, thumb, line.Picture, line.Icon, line.Name, P(8), Corners.All, P(16), 1.6f);
+                var tx    = thumb.Right + P(12);
+                var markW = line.Note.Length > 0 ? Painter.MarkWidth(_c, line.Note, _u) + P(14) : 0;
+                var name  = Painter.Fit(_c, line.Name, row.Right - P(14) - markW - tx, Theme.BodyMedium);
+                Painter.TextIn(_c, new Rect(tx, row.Y, row.Right - P(14) - markW - tx, row.H), name, Theme.BodyMedium, off ? Theme.Muted : Theme.Text);
+                if (line.Note.Length > 0)
+                    Painter.Mark(_c, new Vector2(row.Right - P(14) - Painter.MarkWidth(_c, line.Note, _u), row.Center.Y - P(10)), line.Note, off ? Theme.Gold : Theme.Accent, _u);
+                _ui.Tip(id, row, Loc.F("{0}: go to this step", line.Place));
+                if (resp.Clicked)
+                    GoStep(walk, line.Step);
+            }
+
+            _ui.PopClip();
+            _ui.ScrollBar("new-look-summary", new Rect(view.X, view.Y, view.W + P(18), view.H), content, 6);
+        }
+
+        var box = new Rect(r.X, r.Bottom - noteH, r.W, noteH);
+        _c.StrokeRect(box, Theme.Edge, P(10), Math.Max(1, _u), Corners.All, P(5), P(4));
+        var ty = box.Y + P(10);
+        foreach (var l in noteLines)
+        {
+            _c.Text(new Vector2(box.X + P(16), ty), l, Theme.Caption, Theme.Muted);
+            ty += _c.LineHeight(Theme.Caption);
+        }
+    }
+
+    // ---- the bar: where you are, Back and Next (or Finish) ----
+
+    private void NewLookBar(Rect r, INewLook walk, IReadOnlyList<NewLookStep> steps, int at)
+    {
+        Stats.Places["bar"] = r;
+        _c.FillRect(r, Theme.Raised, P(12));
+        _c.StrokeRect(r, Theme.EdgeStrong, P(12), Math.Max(1, _u));
+        var last     = at >= steps.Count - 1;
+        var busy     = _s.Trying.Busy;
+        var nextText = last ? Loc.T("Finish") : Loc.T("Next");
+        var backText = Loc.T("Back");
+        var nextW    = Math.Max(P(96), Painter.ButtonWidth(_c, nextText, Theme.BodyBold, P(24)));
+        var backW    = Painter.ButtonWidth(_c, backText, Theme.Body, P(16));
+        var next     = new Rect(r.Right - P(10) - nextW, r.Center.Y - P(20), nextW, P(40));
+        var back     = new Rect(next.X - P(10) - backW, next.Y, backW, P(40));
+        Stats.Places["new-look-next"] = next;
+        Stats.Places["new-look-back"] = back;
+
+        // the first step that has something to pick has no way back
+        var first = true;
+        for (var i = 0; i < at; ++i)
+            first &= steps[i].Empty;
+        if (!first && Painter.Button(_ui, "new-look-back", back, backText, ButtonKind.Outline).Clicked)
+            GoStep(walk, at - 1);
+
+        // Finish waits for the game (what is tried must be on the character before it is kept) and for a pick
+        var canFinish = walk.HasChanges && !busy;
+        var nextResp  = Painter.Button(_ui, "new-look-next", next, nextText, ButtonKind.Primary, !last || canFinish);
+        if (last)
+            _ui.Tip("new-look-next", next, walk.HasChanges ? Loc.T("Keep this look on your character") : Loc.T("Nothing picked yet"));
+        if (nextResp.Clicked)
+        {
+            if (!last)
+                GoStep(walk, at + 1);
+            else if (canFinish)
+            {
+                ClosePanel();
+                walk.Finish();
+            }
+        }
+
+        var x     = r.X + P(16);
+        var lead  = Loc.F("Step {0} of {1}", at + 1, steps.Count);
+        var leadW = _c.Measure(lead, Theme.Small).X;
+        Painter.TextIn(_c, new Rect(x, r.Y, leadW, r.H), lead, Theme.Small, Theme.Muted);
+        x += leadW + P(12);
+        var room = (first ? next.X : back.X) - P(16) - x - (busy ? P(34) : 0);
+        var text = at + 1 < steps.Count ? Loc.T("Everything shows on you at once. Nothing is kept until Finish.") : string.Empty;
+        var tw   = text.Length > 0 && room > P(120) ? Painter.TextIn(_c, new Rect(x, r.Y, room, r.H), Painter.Fit(_c, text, room, Theme.Caption), Theme.Caption, Theme.Muted) : 0;
+        if (busy)
+            BusyMark(new Rect(x + tw + P(8), r.Y, P(34), r.H));
+    }
+}

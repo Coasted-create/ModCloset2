@@ -35,6 +35,9 @@ lets you try one on with a click, and keeps it only when you say so.
   A look's sheet lets you choose, piece by piece, what it keeps: clothes, jewellery, weapons, your skin, hair,
   eye and lip colours, whether the weapon and hat show, and it can put itself on when you switch gearset or job,
   or become a Glamourer design.
+- **New look.** The plus beside Save look walks you through a character step by step: hair, body, skin, face,
+  makeup, then ears, tail and nails. Every pick shows on you at once; skin and makeup can be several at a time, in
+  an order you set. Finish keeps it all as one step, Cancel puts everything back.
 - **Weapons.** Main hand and Off hand shelves; a tried weapon goes in your hand when your job can hold it.
 - **On you.** Point at a part of your character to flip through that shelf.
 - **Make it its own mod.** Copy one piece out of a big mod into a new mod of its own. The mod it comes from is not
