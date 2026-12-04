@@ -499,6 +499,8 @@ public sealed partial class WindowFace
             var tools   = new List<(string, string, ButtonKind, bool)>();
             if (fixable)
                 tools.Add(("fit-fix", Loc.T("Fix automatically"), ButtonKind.Outline, true));
+            if (report.Problems.Any(p => p.Kind == FitProblemKind.Gap))
+                tools.Add(("fit-fill", Loc.T("Fill holes"), ButtonKind.Outline, true));
             if (fit.InPose is null && !fit.PoseChecking)
                 tools.Add(("fit-pose", Loc.T("Check in your pose"), ButtonKind.Outline, true));
             if (fit.Blender is null)
@@ -507,6 +509,7 @@ public sealed partial class WindowFace
             switch (tool >= 0 ? tools[tool].Item1 : string.Empty)
             {
                 case "fit-fix":     _s.FixFit(part); break;
+                case "fit-fill":    _s.FillFitHoles(part); break;
                 case "fit-pose":    _s.CheckFitInPose(part); break;
                 case "fit-blender": _s.OpenInBlender(part); break;
             }
@@ -530,6 +533,7 @@ public sealed partial class WindowFace
         {
             FitChangeKind.Port    => Loc.F("Porting it from {0}…", change.From),
             FitChangeKind.Blender => Loc.T("Reading what came back from Blender…"),
+            FitChangeKind.Fill    => Loc.T("Looking for holes to close…"),
             _                     => Loc.T("Working out the fix…"),
         }, false);
             if (Buttons(ref y, new[] { ("fit-change-stop", Loc.T("Stop"), ButtonKind.Quiet, true) }) == 0)
@@ -551,9 +555,10 @@ public sealed partial class WindowFace
         {
             FitChangeKind.Port    => Loc.F("Ported from {0}.", change.From),
             FitChangeKind.Blender => Loc.T("Back from Blender."),
+            FitChangeKind.Fill    => Loc.F("{0} holes closed with {1} triangles.", result.Holes, result.Filled),
             _                     => Loc.T("Fixed automatically."),
         };
-        y = Text(y, head + " " + Loc.F("{0} points moved, at most {1} mm.", result.Moved, MathF.Round(result.MostMm, 1)), true);
+        y = Text(y, result.Kind == FitChangeKind.Fill ? head : head + " " + Loc.F("{0} points moved, at most {1} mm.", result.Moved, MathF.Round(result.MostMm, 1)), true);
         if (result.Dropped > 0)
             y = Text(y, Loc.F("{0} faces deleted.", result.Dropped), false);
         if (result.Added > 0)

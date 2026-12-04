@@ -152,6 +152,10 @@ public sealed partial class ClosetSession
     public void FixFit(PartKey part)
         => StartFitChange(part, FitChangeKind.Fix, null);
 
+    /// <summary> Works out the piece with its small holes over gaps closed. </summary>
+    public void FillFitHoles(PartKey part)
+        => StartFitChange(part, FitChangeKind.Fill, null);
+
     /// <summary> Works out the piece ported from one of the bodies its check offers (<see cref="FitReport.Sources"/>). </summary>
     public void PortFit(PartKey part, int source)
     {
@@ -226,12 +230,14 @@ public sealed partial class ClosetSession
         {
             FitChangeKind.Port    => Loc.F("ported from {0}", job.From),
             FitChangeKind.Blender => Loc.T("edited in Blender"),
+            FitChangeKind.Fill    => Loc.T("holes filled"),
             _                     => Loc.T("fit fixed"),
         };
         var changed = result.Kind switch
         {
             FitChangeKind.Port    => Loc.F("Mod Closet ported this piece from {0} to the body it was saved on, and pushed it out where the body showed through.", job.From),
             FitChangeKind.Blender => Loc.T("This piece was changed in Blender through Mod Closet."),
+            FitChangeKind.Fill    => Loc.T("Mod Closet closed small holes in this piece where the body showed through them."),
             _                     => Loc.T("Mod Closet pushed this piece out where the body showed through and pulled its seams onto the body."),
         };
         if (StartOwnWrite(part, what, new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { [result.Local] = result.Bytes }, changed))

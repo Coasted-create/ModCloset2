@@ -225,6 +225,9 @@ public sealed class FitChecker : IFitChecker
             return FitChange.Refused(refusal!.Problem, refusal.Detail);
         using var l = loaded;
 
+        if (kind == FitChangeKind.Fill)
+            return Fill(l, watch, stop);
+
         var piece  = FitMesh.From(l.Model, l.Race);
         var others = FitMesh.From(l.Others, l.Race);
         var moves  = new Vector3[piece.Positions.Length];
@@ -283,6 +286,32 @@ public sealed class FitChecker : IFitChecker
             MostMm = most * 1000,
             Moved  = count,
             After  = Scan(l, moved, watch, stop),
+        };
+    }
+
+    /// <summary> Closes the small holes of the piece over the gaps the check finds (plan phase 6). </summary>
+    private static FitChange Fill(Loaded l, Stopwatch watch, CancellationToken stop)
+    {
+        var before = Scan(l, l.Model, watch, stop);
+        var gaps   = before.Problems.Where(p => p.Kind == FitProblemKind.Gap).SelectMany(p => p.Where).ToList();
+        if (gaps.Count == 0)
+            return FitChange.Refused("There are no gaps to fill.");
+        var body  = FitMesh.From(l.Own.Concat(l.Others).ToList(), l.Race).Positions;
+        var fills = HoleFill.Find(l.Model, gaps, body, out var holes);
+        if (fills.Count == 0)
+            return FitChange.Refused("The gaps are not holes in the piece that can be closed: the piece ends there.");
+        var bytes = MdlPatch.AddTriangles(l.Bytes, fills);
+        var after = MdlReader.TryRead(bytes, out var why);
+        if (after is null)
+            return FitChange.Refused("The piece's model cannot be changed.", why);
+        return new FitChange
+        {
+            Kind   = FitChangeKind.Fill,
+            Local  = l.Local,
+            Bytes  = bytes,
+            Holes  = holes,
+            Filled = fills.Sum(f => f.Value.Length / 3),
+            After  = Scan(l, after, watch, stop),
         };
     }
 

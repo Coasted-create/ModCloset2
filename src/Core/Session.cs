@@ -476,6 +476,9 @@ public interface IClosetSession
     /// <summary> Works out the automatic fix of a piece's fit (shown in <see cref="FitView.Change"/>; nothing is written). </summary>
     void FixFit(PartKey part) { }
 
+    /// <summary> Works out the piece with its small holes over gaps closed (shown in <see cref="FitView.Change"/>). </summary>
+    void FillFitHoles(PartKey part) { }
+
     /// <summary> Works out the piece ported from one of the bodies its check offers (an index into <see cref="FitReport.Sources"/>). </summary>
     void PortFit(PartKey part, int source) { }
 

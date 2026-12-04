@@ -836,5 +836,12 @@
   "In your pose:": "In deiner Pose:",
   "Check again in your pose": "Erneut in deiner Pose prüfen",
   "Done": "Fertig",
-  "Your pose could not be read. Stand where the game draws you and try again.": "Deine Pose konnte nicht gelesen werden. Stell dich dorthin, wo das Spiel dich zeigt, und versuche es erneut."
+  "Your pose could not be read. Stand where the game draws you and try again.": "Deine Pose konnte nicht gelesen werden. Stell dich dorthin, wo das Spiel dich zeigt, und versuche es erneut.",
+  "Fill holes": "Löcher füllen",
+  "holes filled": "Löcher gefüllt",
+  "Mod Closet closed small holes in this piece where the body showed through them.": "Mod Closet hat kleine Löcher in diesem Teil geschlossen, durch die der Körper zu sehen war.",
+  "{0} holes closed with {1} triangles.": "{0} Löcher mit {1} Dreiecken geschlossen.",
+  "Looking for holes to close…": "Löcher zum Schließen werden gesucht …",
+  "There are no gaps to fill.": "Es gibt keine Lücken zu füllen.",
+  "The gaps are not holes in the piece that can be closed: the piece ends there.": "Die Lücken sind keine Löcher im Teil, die sich schließen lassen: Das Teil endet dort."
 }

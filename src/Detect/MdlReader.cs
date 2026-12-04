@@ -110,6 +110,13 @@ public static class MdlReader
         /// <summary> Where each level of detail's indices start, and per mesh its first index and index count. </summary>
         public uint[] IndexOffset = new uint[3];
         public List<(uint Start, uint Count)> MeshIndices = new();
+
+        /// <summary> Where the tables are in the file (for writing indices): the levels of detail (60 bytes each), the
+        /// meshes (36), the sub-meshes (16), the shapes (16) and the shape meshes (12); and the counts. </summary>
+        public int LodsAt, MeshesAt, SubMeshesAt, ShapesAt, ShapeMeshesAt;
+        public int SubMeshCount, ShapeCount, ShapeMeshCount;
+        public List<(int First, int Count)> MeshSubMeshes = new();
+        public uint[] IndexSize = new uint[3];
     }
 
     public static ModelData Read(byte[] b, out Layout layout)
@@ -140,6 +147,7 @@ public static class MdlReader
         layout.LodCount     = lodCount;
         layout.VertexOffset = vertexOffset;
         layout.IndexOffset  = indexOffset;
+        layout.IndexSize    = indexSize;
 
         var dataOffset = (long)HeaderSize + runtime + stack;
         if (dataOffset > b.Length)
@@ -221,6 +229,7 @@ public static class MdlReader
         r.Skip(elementIdCount * 32);
 
         // LOD 0 only: its first mesh and mesh count.
+        layout.LodsAt = r.Position;
         var lod0MeshIndex = 0;
         var lod0MeshCount = 0;
         for (var i = 0; i < 3; ++i)
@@ -241,6 +250,7 @@ public static class MdlReader
             r.Skip(3 * 40); // extra LODs
 
         var meshes = new List<Mesh>();
+        layout.MeshesAt = r.Position;
         for (var i = 0; i < meshCount; ++i)
         {
             var me = new Mesh { VertexCount = r.U16() };
@@ -256,6 +266,7 @@ public static class MdlReader
             r.U8(); // stream count
             meshes.Add(me);
             layout.MeshIndices.Add((me.StartIndex, me.IndexCount));
+            layout.MeshSubMeshes.Add((me.SubMeshIndex, me.SubMeshCount));
             if (i < declarations.Count)
             {
                 var decl = declarations[i];
@@ -271,6 +282,8 @@ public static class MdlReader
             m.Attributes.Add(S(r.U32()));
         r.Skip(terrainShadowMeshCount * 20);
         var subMeshes = new List<(uint Offset, uint Count, uint Mask)>();
+        layout.SubMeshesAt  = r.Position;
+        layout.SubMeshCount = subMeshCount;
         for (var i = 0; i < subMeshCount; ++i)
         {
             var offset = r.U32();
@@ -317,12 +330,16 @@ public static class MdlReader
             r.Skip(boneTableArrayCountTotal * 2);
         }
 
+        layout.ShapesAt       = r.Position;
+        layout.ShapeCount     = shapeCount;
         for (var i = 0; i < shapeCount; ++i)
         {
             m.Shapes.Add(S(r.U32()));
             r.Skip(12);
         }
 
+        layout.ShapeMeshesAt  = r.Position;
+        layout.ShapeMeshCount = shapeMeshCount;
         r.Skip(shapeMeshCount * 12 + shapeValueCount * 4);
         var boneMapBytes = r.U32();
         r.Skip((int)Math.Min(boneMapBytes, int.MaxValue));

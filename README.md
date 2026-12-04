@@ -45,7 +45,8 @@ lets you try one on with a click, and keeps it only when you say so.
 - **Fix and port the fit.** From the same panel, "Fix automatically" pushes the piece out where your body shows
   through and pulls seams onto the body; or port it from the body it was made for (each size of your installed body
   mods, such as Rue S, M or L) to the body you wear. You see how it fits after the change before anything is written,
-  and "Save as a new mod" saves it beside the original, which stays as it is.
+  and "Save as a new mod" saves it beside the original, which stays as it is. "Fill holes" closes small holes in the
+  piece where the check finds a gap under them (openings the body goes through, like a sleeve's end, stay open).
 - **Open in Blender.** The same panel opens the piece in Blender with your body beside it (Blender is found where it
   is usually installed, or set with `/closet2 blender <path of blender.exe>`). Move points or delete faces there, press
   "Send back to Mod Closet" in the Mod Closet tab of Blender's sidebar, and the panel shows how it fits now, ready to

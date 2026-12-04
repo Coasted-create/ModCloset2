@@ -118,6 +118,9 @@ public enum FitChangeKind : byte
 
     /// <summary> The piece as it came back from Blender (phase 4). </summary>
     Blender,
+
+    /// <summary> Small holes over gaps closed with new triangles (phase 6). </summary>
+    Fill,
 }
 
 /// <summary> A changed model of a piece, not yet written anywhere, and how it fits after the change. </summary>
@@ -143,6 +146,10 @@ public sealed class FitChange
     /// <summary> <see cref="FitChangeKind.Blender"/>: faces deleted there (taken out), and new faces made there (not brought back). </summary>
     public int Dropped { get; init; }
     public int Added { get; init; }
+
+    /// <summary> <see cref="FitChangeKind.Fill"/>: holes closed, and the triangles that close them. </summary>
+    public int Holes { get; init; }
+    public int Filled { get; init; }
 
     /// <summary> The check of the changed model on the body you wear. </summary>
     public FitReport After { get; init; } = new();
