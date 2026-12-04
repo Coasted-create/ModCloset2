@@ -653,22 +653,13 @@ public sealed partial class ClosetSession
             _shown[step] = shelf;
             if (s._search.Length > 0)
                 s.Search = string.Empty;
-            // skins made for the body the look has come first: the body filter is set to it (it lets go by itself when no
-            // skin names that body, and the user can clear it like any filter)
-            s._bodyChip = shelf == Pieces.Skin ? BodyName() : string.Empty;
+            // every skin shows: a skin often does not name the body it was made for, so no body filter is set here
+            // (the user can set one like on any shelf)
+            s._bodyChip = string.Empty;
             if (shelf != s._selected)
                 s.Select(shelf);
             else
                 s.Changed();
-        }
-
-        /// <summary> The body mod the look has now ("Rue"), as the body filter names it; "" when not known. </summary>
-        private string BodyName()
-        {
-            var body = Has(Pieces.Bodies).FirstOrDefault(h => !h.ComingOff).Part;
-            if (body is null)
-                return string.Empty;
-            return body.Info.Bodies.FirstOrDefault(b => b.Length > 0) ?? Detect.BodyMods.In(body.Name).FirstOrDefault() ?? string.Empty;
         }
 
         public string Who
