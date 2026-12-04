@@ -148,6 +148,9 @@ public sealed partial class Wardrobe : IWardrobe, IPeriodicReader, IDisposable
             Socket.Other    => IsEnabled(part.Mod),
             Socket.BodyBase => WearRules.BodyPartOn(_kept.Values.Any(mods => mods.Contains(part.Mod, StringComparer.OrdinalIgnoreCase)),
                 _mod(part.Mod)?.Facts?.Files.ContainsKey(Socket.BodyBase) ?? true, IsEnabled(part.Mod)),
+            // a face sculpt is on with any of its face files: another mod may supply the model itself (lashes)
+            Socket.Face     => ShowingIn(Socket.Face).Contains(part.Mod, StringComparer.OrdinalIgnoreCase)
+                || ShowingIn(Socket.FaceTextures).Contains(part.Mod, StringComparer.OrdinalIgnoreCase),
             _               => ShowingIn(part.Socket).Contains(part.Mod, StringComparer.OrdinalIgnoreCase),
         };
 

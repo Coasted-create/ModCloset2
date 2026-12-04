@@ -1152,8 +1152,15 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         foreach (var socket in ShowingSockets)
             foreach (var mod in _wardrobe.ShowingIn(socket))
                 if (_byMod.TryGetValue(mod, out var parts) && parts.FirstOrDefault(p => p.Key.Socket == socket) is { } part && _wardrobe.IsOn(part.Key)
-                 && NumberShows(part))
+                 // a face model the game has loaded from the mod is on, whatever number the closet read for it
+                 && (socket == Socket.Face || NumberShows(part)))
                     on.Add(part.Key);
+        // a face sculpt whose model another mod supplies (lashes, a correction for a body) still shows with its other
+        // files (they count as the face's textures): it is on as well
+        foreach (var mod in _wardrobe.ShowingIn(Socket.FaceTextures))
+            if (_byMod.TryGetValue(mod, out var parts) && parts.FirstOrDefault(p => p.Key.Socket == Socket.Face) is { } face && !on.Contains(face.Key)
+             && _wardrobe.IsOn(face.Key) && NumberShows(face))
+                on.Add(face.Key);
         foreach (var key in _notWorn.Keys)
             if (_wardrobe.IsOn(key))
                 on.Add(key);
