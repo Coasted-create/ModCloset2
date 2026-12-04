@@ -16,6 +16,9 @@ public sealed class Configuration : IPluginConfiguration, IWearSettings
     /// <summary> The user's body ("Rue"); empty: the one picked in the old Mod Closet, else the body mod that is on. </summary>
     public string MyBody { get; set; } = string.Empty;
 
+    /// <summary> Where blender.exe is, set with "/closet2 blender"; empty: looked for where Blender is usually installed. </summary>
+    public string BlenderPath { get; set; } = string.Empty;
+
     /// <summary> Lowest priority of the temporary settings used for trying on (above any normal priority). </summary>
     public int TemporaryPriority { get; set; } = 10000;
 

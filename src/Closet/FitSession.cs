@@ -1,0 +1,456 @@
+using ModCloset2.Core;
+
+namespace ModCloset2.Closet;
+
+// The fit check, the closet's side (plan phase 1): a piece is checked when its panel shows it, on a thread of its own,
+// one piece at a time; the answer is kept until the piece's options, the library or the body changes. Nothing is put on
+// the character and nothing is written.
+
+public sealed partial class ClosetSession
+{
+    /// <summary> Checks pieces, or null: then the panel shows no fit. </summary>
+    public IFitChecker? FitChecker { get; set; }
+
+    /// <summary>
+    /// The body the player wears: a game path of the bare body → the bytes of the file the player's collection uses,
+    /// and the mod it comes from. Called on the checker's thread.
+    /// </summary>
+    public Func<string, (byte[] Bytes, string Mod)?>? FitBody { get; set; }
+
+    /// <summary> Changes whenever the body the player wears may have changed (a redraw, mods added or removed). </summary>
+    public Func<int>? FitBodyStamp { get; set; }
+
+    /// <summary> Installed body mods (name, full folder path) a piece could be ported from. Framework thread. </summary>
+    public Func<IReadOnlyList<(string Name, string Folder)>>? FitBodyMods { get; set; }
+
+    private readonly Dictionary<PartKey, (string Stamp, FitReport Report)> _fits = new();
+    private (PartKey Key, string Stamp, Task<FitReport> Task, CancellationTokenSource Stop)? _fitRunning;
+
+    /// <summary> What the panel shows about how a piece fits. Asking starts a check when none is known. Framework thread. </summary>
+    public FitView Fit(PartKey part)
+    {
+        if (FitChecker is not { } checker || FitBody is null || !checker.Takes(part.Socket))
+            return FitView.None;
+        if (_library.PartsOf(part.Mod).FirstOrDefault(p => p.Key == part) is not { } lib || lib.Mod.Facts?.Folder is not { Length: > 0 } folder)
+            return FitView.None;
+
+        var options = _wardrobe.CurrentOptions(part.Mod);
+        var stamp   = FitStamp(checker, lib.Mod.Facts?.Stamp ?? string.Empty, options);
+        PickUpFit();
+        PickUpFitChange();
+        var change  = FitChangeOf(part, stamp);
+        var blender = BlenderOf(part, stamp);
+        var posed   = PosedOf(part, stamp);
+        if (_fits.TryGetValue(part, out var known) && known.Stamp == stamp)
+            return new FitView(FitState.Done, known.Report)
+            {
+                Change = change, Blender = blender, InPose = posed?.Report, PoseChecking = posed is { Report: null },
+            };
+        if (_fitRunning is { } run && run.Key == part && run.Stamp == stamp)
+            return new FitView(FitState.Checking, null);
+
+        // a new ask: the one running for another piece (or other options) is no longer wanted
+        _fitRunning?.Stop.Cancel();
+        var stop = new CancellationTokenSource();
+        var ask  = FitAskOf(part, folder, options);
+        var task = Task.Run(() => checker.Check(ask, stop.Token), stop.Token);
+        _fitRunning = (part, stamp, task, stop);
+        return new FitView(FitState.Checking, null);
+    }
+
+    /// <summary> Forgets what is known about a piece, so the panel checks it again. </summary>
+    public void CheckFitAgain(PartKey part)
+    {
+        _fits.Remove(part);
+        if (_fitRunning is { } run && run.Key == part)
+        {
+            run.Stop.Cancel();
+            _fitRunning = null;
+        }
+
+        _version++;
+    }
+
+    private FitAsk FitAskOf(PartKey part, string folder, IReadOnlyDictionary<string, List<string>> options)
+    {
+        IReadOnlyList<(string, string)> bodies = Array.Empty<(string, string)>();
+        try
+        {
+            bodies = FitBodyMods?.Invoke() ?? bodies;
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"listing body mods failed: {ex.Message}");
+        }
+
+        return new FitAsk
+        {
+            ModFolder = folder,
+            Socket    = part.Socket,
+            Race      = PlayerRace(),
+            Options   = options.ToDictionary(kv => kv.Key, kv => kv.Value.ToList()),
+            Body      = FitBody,
+            BodyMods  = bodies,
+        };
+    }
+
+    private void PickUpFit()
+    {
+        if (_fitRunning is not { } run || !run.Task.IsCompleted)
+            return;
+        _fitRunning = null;
+        if (run.Task.IsCompletedSuccessfully && !run.Stop.IsCancellationRequested)
+        {
+            var report = run.Task.Result;
+            _fits[run.Key] = (run.Stamp, report);
+            if (report.Detail.Length > 0)
+                _log?.Invoke($"fit check of {run.Key}: {report.Problem} {report.Detail}");
+            if (_fits.Count > 200)
+                _fits.Remove(_fits.Keys.First());
+            _version++;
+        }
+
+        run.Stop.Dispose();
+    }
+
+    private string FitStamp(IFitChecker checker, string modStamp, IReadOnlyDictionary<string, List<string>> options)
+        => $"{checker.Version}|{modStamp}|{FitBodyStamp?.Invoke() ?? 0}|{PlayerRace()}|"
+         + string.Join(";", options.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + string.Join(",", kv.Value)));
+
+    // ======== changes: fix automatically, port from another body, save as a new mod (plan phases 2 and 3) ========
+
+    private sealed class FitChangeJob
+    {
+        public PartKey Key;
+        public string Stamp = string.Empty;
+        public FitChangeKind Kind;
+        public string From = string.Empty;
+        public Task<FitChange>? Task;
+        public CancellationTokenSource Stop = new();
+        public FitChange? Result;
+        public bool Saving;
+    }
+
+    /// <summary> The change of one piece the user asked for (one at a time: asking for another drops it). </summary>
+    private FitChangeJob? _fitChange;
+
+    private FitChangeView? FitChangeOf(PartKey part, string stamp)
+    {
+        if (_fitChange is not { } job || job.Key != part)
+            return null;
+        if (job.Stamp != stamp)
+        {
+            // the piece's options, the mod or the body changed: the change was for something else
+            DropFitChange(part);
+            return null;
+        }
+
+        return new FitChangeView(job.Kind, job.From, job.Result is null, job.Result, job.Saving);
+    }
+
+    /// <summary> Works out the automatic fix of a piece (nothing is written until it is saved). </summary>
+    public void FixFit(PartKey part)
+        => StartFitChange(part, FitChangeKind.Fix, null);
+
+    /// <summary> Works out the piece with its small holes over gaps closed. </summary>
+    public void FillFitHoles(PartKey part)
+        => StartFitChange(part, FitChangeKind.Fill, null);
+
+    /// <summary> Works out the piece ported from one of the bodies its check offers (<see cref="FitReport.Sources"/>). </summary>
+    public void PortFit(PartKey part, int source)
+    {
+        if (_fits.TryGetValue(part, out var known) && source >= 0 && source < known.Report.Sources.Count)
+            StartFitChange(part, FitChangeKind.Port, known.Report.Sources[source]);
+    }
+
+    private void StartFitChange(PartKey part, FitChangeKind kind, FitBodySource? from)
+        => StartFitChange(part, kind, from?.Label ?? string.Empty, (checker, ask, stop) => checker.Change(ask, kind, from, stop));
+
+    private void StartFitChange(PartKey part, FitChangeKind kind, string fromLabel, Func<IFitChecker, FitAsk, CancellationToken, FitChange> work)
+    {
+        if (FitChecker is not { } checker || FitBody is null)
+            return;
+        if (_library.PartsOf(part.Mod).FirstOrDefault(p => p.Key == part) is not { } lib || lib.Mod.Facts?.Folder is not { Length: > 0 } folder)
+            return;
+        if (_fitChange is { Saving: true })
+        {
+            SetStatus(Loc.T("A mod of its own is still being made. Wait until it is done."), false);
+            return;
+        }
+
+        DropFitChange(_fitChange?.Key ?? part);
+        var options = _wardrobe.CurrentOptions(part.Mod);
+        var job = new FitChangeJob
+        {
+            Key   = part,
+            Stamp = FitStamp(checker, lib.Mod.Facts?.Stamp ?? string.Empty, options),
+            Kind  = kind,
+            From  = fromLabel,
+        };
+        var ask = FitAskOf(part, folder, options);
+        job.Task   = Task.Run(() => work(checker, ask, job.Stop.Token), job.Stop.Token);
+        _fitChange = job;
+
+        // the copy is planned meanwhile, so "Save as a new mod" can go at once
+        if (OwnModsOn)
+            OwnModOfCore(part, Hands.Both);
+        _version++;
+    }
+
+    /// <summary> Forgets the change of a piece (nothing was written). </summary>
+    public void DropFitChange(PartKey part)
+    {
+        if (_fitChange is not { } job || job.Key != part || job.Saving)
+            return;
+        job.Stop.Cancel();
+        _fitChange = null;
+        _version++;
+    }
+
+    private void PickUpFitChange()
+    {
+        if (_fitChange is not { Result: null, Task: { IsCompleted: true } task } job)
+            return;
+        job.Result = task.IsCompletedSuccessfully ? task.Result : FitChange.Refused("The change failed.");
+        if (job.Result.Detail.Length > 0)
+            _log?.Invoke($"fit change of {job.Key}: {job.Result.Problem} {job.Result.Detail}");
+        _version++;
+    }
+
+    /// <summary>
+    /// Saves the changed piece as a new mod: a copy of the piece (as "Make it its own mod" makes it) with the changed
+    /// model. The mod it comes from stays as it is, and the copy is a piece of its own beside it (it does not stand in
+    /// for the original anywhere): wearing it in a look is what puts it in that look.
+    /// </summary>
+    public void SaveFitChange(PartKey part)
+    {
+        if (_fitChange is not { Result: { Done: true } result } job || job.Key != part || job.Saving)
+            return;
+        var what = result.Kind switch
+        {
+            FitChangeKind.Port    => Loc.F("ported from {0}", job.From),
+            FitChangeKind.Blender => Loc.T("edited in Blender"),
+            FitChangeKind.Fill    => Loc.T("holes filled"),
+            _                     => Loc.T("fit fixed"),
+        };
+        var changed = result.Kind switch
+        {
+            FitChangeKind.Port    => Loc.F("Mod Closet ported this piece from {0} to the body it was saved on, and pushed it out where the body showed through.", job.From),
+            FitChangeKind.Blender => Loc.T("This piece was changed in Blender through Mod Closet."),
+            FitChangeKind.Fill    => Loc.T("Mod Closet closed small holes in this piece where the body showed through them."),
+            _                     => Loc.T("Mod Closet pushed this piece out where the body showed through and pulled its seams onto the body."),
+        };
+        if (StartOwnWrite(part, what, new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { [result.Local] = result.Bytes }, changed))
+            job.Saving = true;
+        _version++;
+    }
+
+    /// <summary> The new mod of a fit change was written (or not): the change is done with when it was. </summary>
+    private void FitSaved(bool ok)
+    {
+        if (_fitChange is not { Saving: true } job)
+            return;
+        job.Saving = false;
+        if (ok)
+        {
+            job.Stop.Cancel();
+            _fitChange = null;
+        }
+
+        _version++;
+    }
+
+    // ======== Blender (plan phase 4) ========
+
+    /// <summary> Starts Blender with the opener script of a work folder; returns "" or why it could not (a sentence for the user). </summary>
+    public Func<string, string>? LaunchBlender { get; set; }
+
+    /// <summary> Where work folders for Blender go (one per piece opened; "" turns the button off). </summary>
+    public string BlenderRoot { get; set; } = string.Empty;
+
+    private sealed class BlenderJob
+    {
+        public PartKey Key;
+        public string Stamp = string.Empty;
+        public string Folder = string.Empty;
+        public Task<string>? Opening;
+        public string Problem = string.Empty;
+        public DateTime Seen;
+        public DateTime NextLook;
+    }
+
+    /// <summary> The piece open in Blender (one at a time). </summary>
+    private BlenderJob? _blender;
+
+    public void OpenInBlender(PartKey part)
+    {
+        if (FitChecker is not { } checker || FitBody is null || LaunchBlender is not { } launch || BlenderRoot.Length == 0)
+            return;
+        if (_library.PartsOf(part.Mod).FirstOrDefault(p => p.Key == part) is not { } lib || lib.Mod.Facts?.Folder is not { Length: > 0 } folder)
+            return;
+        if (_blender is { Opening.IsCompleted: false })
+            return;
+
+        var options = _wardrobe.CurrentOptions(part.Mod);
+        var safe    = new string(lib.Mod.Name.Select(c => char.IsLetterOrDigit(c) ? c : '_').Take(40).ToArray());
+        var work    = Path.Combine(BlenderRoot, $"{safe}-{part.Socket}-{_now():yyyyMMdd-HHmmss}");
+        var title   = $"{lib.Mod.Name} · {part.Socket}";
+        var ask     = FitAskOf(part, folder, options);
+        var job = new BlenderJob
+        {
+            Key    = part,
+            Stamp  = FitStamp(checker, lib.Mod.Facts?.Stamp ?? string.Empty, options),
+            Folder = work,
+        };
+        job.Opening = Task.Run(() =>
+        {
+            Directory.CreateDirectory(work);
+            var why = checker.ToBlender(ask, work, title, CancellationToken.None);
+            return why.Length > 0 ? Loc.T(why) : launch(Path.Combine(work, "open.py"));
+        });
+        _blender = job;
+        _version++;
+    }
+
+    public void CloseBlender(PartKey part)
+    {
+        if (_blender is { } job && job.Key == part)
+        {
+            _blender = null;
+            _version++;
+        }
+    }
+
+    private FitBlenderView? BlenderOf(PartKey part, string stamp)
+    {
+        if (_blender is not { } job || job.Key != part)
+            return null;
+        if (job.Stamp != stamp)
+        {
+            _blender = null;
+            return null;
+        }
+
+        if (job.Opening is { IsCompleted: false })
+            return new FitBlenderView(true, string.Empty);
+        if (job.Opening is { } done)
+        {
+            job.Opening = null;
+            job.Problem = done.IsCompletedSuccessfully ? done.Result : Loc.T("The files for Blender could not be written.");
+            _version++;
+        }
+
+        // what Blender sent back: looked for once a second
+        if (job.Problem.Length == 0 && _now() >= job.NextLook)
+        {
+            job.NextLook = _now() + TimeSpan.FromSeconds(1);
+            var back = Path.Combine(job.Folder, "back.mcx");
+            var at   = File.Exists(back) ? File.GetLastWriteTimeUtc(back) : DateTime.MinValue;
+            if (at > job.Seen && _fitChange is not { Saving: true })
+            {
+                job.Seen = at;
+                var work = job.Folder;
+                StartFitChange(part, FitChangeKind.Blender, string.Empty, (checker, ask, stop) => checker.FromBlender(ask, work, stop));
+            }
+        }
+
+        return new FitBlenderView(false, job.Problem);
+    }
+
+    // ======== in your current pose (plan phase 5) ========
+
+    /// <summary> The pose the player stands in now: a skin matrix per bone. Framework thread; null or empty when unknown. </summary>
+    public Func<IReadOnlyDictionary<string, System.Numerics.Matrix4x4>?>? FitPose { get; set; }
+
+    private sealed class PosedJob
+    {
+        public PartKey Key;
+        public string Stamp = string.Empty;
+        public Task<FitReport>? Task;
+        public CancellationTokenSource Stop = new();
+        public FitReport? Report;
+    }
+
+    /// <summary> The check of one piece in the pose the player stood in when it was asked for. </summary>
+    private PosedJob? _posed;
+
+    public void CheckFitInPose(PartKey part)
+    {
+        if (FitChecker is not { } checker || FitBody is null || FitPose is null)
+            return;
+        if (_library.PartsOf(part.Mod).FirstOrDefault(p => p.Key == part) is not { } lib || lib.Mod.Facts?.Folder is not { Length: > 0 } folder)
+            return;
+        IReadOnlyDictionary<string, System.Numerics.Matrix4x4>? pose = null;
+        try
+        {
+            pose = FitPose();
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"reading the pose failed: {ex.Message}");
+        }
+
+        _posed?.Stop.Cancel();
+        var options = _wardrobe.CurrentOptions(part.Mod);
+        var job = new PosedJob { Key = part, Stamp = FitStamp(checker, lib.Mod.Facts?.Stamp ?? string.Empty, options) };
+        if (pose is not { Count: > 0 })
+        {
+            job.Report = FitReport.Refused("Your pose could not be read. Stand where the game draws you and try again.");
+        }
+        else
+        {
+            var ask = FitAskOf(part, folder, options);
+            ask = new FitAsk
+            {
+                ModFolder = ask.ModFolder, Socket = ask.Socket, Race = ask.Race, Options = ask.Options, Body = ask.Body, Pose = pose,
+            };
+            job.Task = Task.Run(() => checker.Check(ask, job.Stop.Token), job.Stop.Token);
+        }
+
+        _posed = job;
+        _version++;
+    }
+
+    /// <summary> Forgets the check in a pose. </summary>
+    public void DropFitInPose(PartKey part)
+    {
+        if (_posed is { } job && job.Key == part)
+        {
+            job.Stop.Cancel();
+            _posed = null;
+            _version++;
+        }
+    }
+
+    private PosedJob? PosedOf(PartKey part, string stamp)
+    {
+        if (_posed is not { } job || job.Key != part)
+            return null;
+        if (job.Stamp != stamp)
+        {
+            DropFitInPose(part);
+            return null;
+        }
+
+        if (job.Report is null && job.Task is { IsCompleted: true } task)
+        {
+            job.Report = task.IsCompletedSuccessfully ? task.Result : FitReport.Refused("The check failed.");
+            if (job.Report.Detail.Length > 0)
+                _log?.Invoke($"fit check in a pose of {job.Key}: {job.Report.Problem} {job.Report.Detail}");
+            _version++;
+        }
+
+        return job;
+    }
+
+    private void StopFit()
+    {
+        _posed?.Stop.Cancel();
+        _posed = null;
+        _blender = null;
+        _fitChange?.Stop.Cancel();
+        _fitChange = null;
+        _fitRunning?.Stop.Cancel();
+        _fitRunning = null;
+    }
+}

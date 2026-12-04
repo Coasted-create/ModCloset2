@@ -62,6 +62,7 @@ public sealed class Ipc : IDisposable
     private readonly ICallGateSubscriber<string, string, object> _penumbraModMoved;
     private readonly ICallGateSubscriber<ushort[], Dictionary<string, HashSet<string>>?[]> _penumbraResourcePaths;
     private readonly ICallGateSubscriber<int, string, string, int> _penumbraOpenMainWindow;
+    private readonly ICallGateSubscriber<string, string> _penumbraResolvePlayerPath;
 
     private readonly ICallGateSubscriber<(int, int)> _glamourerApiVersion;
     private readonly ICallGateSubscriber<int, uint, (int, string?)> _glamourerGetState;
@@ -111,6 +112,7 @@ public sealed class Ipc : IDisposable
         _penumbraModMoved            = pi.GetIpcSubscriber<string, string, object>("Penumbra.ModMoved");
         _penumbraResourcePaths       = pi.GetIpcSubscriber<ushort[], Dictionary<string, HashSet<string>>?[]>("Penumbra.GetGameObjectResourcePaths.V5");
         _penumbraOpenMainWindow      = pi.GetIpcSubscriber<int, string, string, int>("Penumbra.OpenMainWindow.V5");
+        _penumbraResolvePlayerPath   = pi.GetIpcSubscriber<string, string>("Penumbra.ResolvePlayerPath.V5");
         _penumbraRedrawn.Subscribe(OnRedrawn);
         _penumbraModAdded.Subscribe(OnModAddedOrDeleted);
         _penumbraModDeleted.Subscribe(OnModAddedOrDeleted);
@@ -227,6 +229,13 @@ public sealed class Ipc : IDisposable
     /// <summary> Opens Penumbra's window at a mod. </summary>
     public int OpenMod(string modDirectory, string modName)
         => Call("Penumbra.OpenMainWindow", () => _penumbraOpenMainWindow.InvokeFunc(PenumbraModsTab, modDirectory, modName), CallFailed);
+
+    /// <summary>
+    /// The file the player's collection uses for a game path: a full path on disk when a mod provides it, the game path
+    /// itself when the game's own file is used; null when Penumbra could not say. Framework thread.
+    /// </summary>
+    public string? ResolvePlayerPath(string gamePath)
+        => Call<string?>("Penumbra.ResolvePlayerPath", () => _penumbraResolvePlayerPath.InvokeFunc(gamePath), null);
 
     /// <summary> Game path → the file actually used for it (a mod file on disk, or the game path itself), for one object. Null when Penumbra could not tell. </summary>
     public Dictionary<string, string>? ResourceMap(ushort objectIndex)

@@ -463,6 +463,42 @@ public interface IClosetSession
 
     StatusLine? Status { get; }
     void OpenInPenumbra(PartKey part);
+
+    /// <summary>
+    /// How a piece fits the body the player wears (the panel's "Fit" block). Asking starts a check when none is known for
+    /// the piece with its current options; meanwhile it answers <see cref="FitState.Checking"/>.
+    /// </summary>
+    FitView Fit(PartKey part) => FitView.None;
+
+    /// <summary> Forgets the piece's fit answer, so the next <see cref="Fit"/> checks it again. </summary>
+    void CheckFitAgain(PartKey part) { }
+
+    /// <summary> Works out the automatic fix of a piece's fit (shown in <see cref="FitView.Change"/>; nothing is written). </summary>
+    void FixFit(PartKey part) { }
+
+    /// <summary> Works out the piece with its small holes over gaps closed (shown in <see cref="FitView.Change"/>). </summary>
+    void FillFitHoles(PartKey part) { }
+
+    /// <summary> Works out the piece ported from one of the bodies its check offers (an index into <see cref="FitReport.Sources"/>). </summary>
+    void PortFit(PartKey part, int source) { }
+
+    /// <summary> Saves the worked-out change as a new mod beside the original (the original stays as it is). </summary>
+    void SaveFitChange(PartKey part) { }
+
+    /// <summary> Forgets the worked-out change. </summary>
+    void DropFitChange(PartKey part) { }
+
+    /// <summary> Opens the piece in Blender, with the body beside it; what comes back shows as a change (<see cref="FitView.Change"/>). </summary>
+    void OpenInBlender(PartKey part) { }
+
+    /// <summary> Stops waiting for the piece to come back from Blender (Blender itself stays open). </summary>
+    void CloseBlender(PartKey part) { }
+
+    /// <summary> Checks the piece in the pose you stand in now (shown in <see cref="FitView.InPose"/>). </summary>
+    void CheckFitInPose(PartKey part) { }
+
+    /// <summary> Forgets the check in a pose. </summary>
+    void DropFitInPose(PartKey part) { }
     void Rescan();
 
     /// <summary> Writes the census file (what the mods contain, for tuning the detection) and reports where it is in Status. </summary>

@@ -4137,6 +4137,7 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
     {
         StopOwnMods();
         StopPhotos();
+        StopFit();
         _censusCancel?.Cancel();
         if (_census is { } thread && !thread.Join(TimeSpan.FromSeconds(3)))
             _log?.Invoke("the census did not stop in time");
