@@ -42,10 +42,14 @@ public sealed partial class ClosetSession
         var blender = BlenderOf(part, stamp);
         var posed   = PosedOf(part, stamp);
         if (_fits.TryGetValue(part, out var known) && known.Stamp == stamp)
+        {
+            PortWanted(part, known.Report);
             return new FitView(FitState.Done, known.Report)
             {
-                Change = change, Blender = blender, InPose = posed?.Report, PoseChecking = posed is { Report: null },
+                Change     = change, Blender = blender, InPose = posed?.Report, PoseChecking = posed is { Report: null },
+                Strictness = Strictness(), History = HistoryOf(part),
             };
+        }
         if (_fitRunning is { } run && run.Key == part && run.Stamp == stamp)
             return new FitView(FitState.Checking, null);
 
@@ -91,6 +95,7 @@ public sealed partial class ClosetSession
             Options   = options.ToDictionary(kv => kv.Key, kv => kv.Value.ToList()),
             Body      = FitBody,
             BodyMods  = bodies,
+            Strictness = Strictness(),
         };
     }
 
@@ -103,6 +108,8 @@ public sealed partial class ClosetSession
         {
             var report = run.Task.Result;
             _fits[run.Key] = (run.Stamp, report);
+            if (report.Checked)
+                _fitBodyName = report.BodyMod;
             if (report.Detail.Length > 0)
                 _log?.Invoke($"fit check of {run.Key}: {report.Problem} {report.Detail}");
             if (_fits.Count > 200)
@@ -114,7 +121,7 @@ public sealed partial class ClosetSession
     }
 
     private string FitStamp(IFitChecker checker, string modStamp, IReadOnlyDictionary<string, List<string>> options)
-        => $"{checker.Version}|{modStamp}|{FitBodyStamp?.Invoke() ?? 0}|{PlayerRace()}|"
+        => $"{checker.Version}|{modStamp}|{FitBodyStamp?.Invoke() ?? 0}|{PlayerRace()}|{Strictness()}|"
          + string.Join(";", options.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + string.Join(",", kv.Value)));
 
     // ======== changes: fix automatically, port from another body, save as a new mod (plan phases 2 and 3) ========
@@ -240,24 +247,37 @@ public sealed partial class ClosetSession
             FitChangeKind.Fill    => Loc.T("Mod Closet closed small holes in this piece where the body showed through them."),
             _                     => Loc.T("Mod Closet pushed this piece out where the body showed through and pulled its seams onto the body."),
         };
-        if (StartOwnWrite(part, what, new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { [result.Local] = result.Bytes }, changed))
+        if (StartOwnWrite(part, what, new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase) { [result.Local] = result.Bytes }, changed,
+                folder => FitSaved(job, folder)))
             job.Saving = true;
         _version++;
     }
 
-    /// <summary> The new mod of a fit change was written (or not): the change is done with when it was. </summary>
-    private void FitSaved(bool ok)
+    /// <summary> The new mod of a fit change was written (or not): the change is done with when it was, and noted. </summary>
+    private void FitSaved(FitChangeJob job, string? folder)
     {
-        if (_fitChange is not { Saving: true } job)
-            return;
         job.Saving = false;
-        if (ok)
+        if (folder is not null)
         {
-            job.Stop.Cancel();
-            _fitChange = null;
+            NoteFitSave(job.Key, folder, job.Result?.Kind.ToString() ?? string.Empty, job.From);
+            if (ReferenceEquals(_fitChange, job))
+            {
+                job.Stop.Cancel();
+                _fitChange = null;
+            }
         }
 
         _version++;
+    }
+
+    /// <summary> Notes a saved copy of a piece in its history. </summary>
+    private void NoteFitSave(PartKey original, string folder, string kind, string from)
+    {
+        var key = original.ToString();
+        if (!_data.FitHistory.TryGetValue(key, out var list))
+            _data.FitHistory[key] = list = new List<FitSaved>();
+        list.Add(new FitSaved { Folder = folder, Name = folder, Kind = kind, From = from, MadeUtc = _now() });
+        _save();
     }
 
     // ======== Blender (plan phase 4) ========
@@ -441,6 +461,72 @@ public sealed partial class ClosetSession
         }
 
         return job;
+    }
+
+    // ======== strictness, porting to the body you wear, history ========
+
+    /// <summary> The body the player wears, as the last check found it (its mod's name; "" for the game's). </summary>
+    private string _fitBodyName = string.Empty;
+
+    private int Strictness()
+        => _data.FitStrictness.GetValueOrDefault(_fitBodyName);
+
+    /// <summary> Sets how strict the check is for the body you wear (-1 relaxed, 0 normal, 1 strict); pieces are checked again. </summary>
+    public void SetFitStrictness(int strictness)
+    {
+        strictness = Math.Clamp(strictness, -1, 1);
+        if (Strictness() == strictness)
+            return;
+        if (strictness == 0)
+            _data.FitStrictness.Remove(_fitBodyName);
+        else
+            _data.FitStrictness[_fitBodyName] = strictness;
+        _save();
+        _version++;
+    }
+
+    /// <summary> A piece to port to the body you wear as soon as its check says where from (the new look's clothes step). </summary>
+    private PartKey? _portWanted;
+
+    /// <summary>
+    /// Ports the piece to the body you wear (or are trying on) from the body its names point to, or the first body mod
+    /// installed: the change shows in <see cref="FitView.Change"/> as any port. Checks the piece first when needed.
+    /// </summary>
+    public void PortToMyBody(PartKey part)
+    {
+        _portWanted = part;
+        var view = Fit(part);
+        if (view.State == FitState.None)
+            _portWanted = null;
+        _version++;
+    }
+
+    private void PortWanted(PartKey part, FitReport report)
+    {
+        if (_portWanted != part)
+            return;
+        _portWanted = null;
+        if (!report.Checked)
+            return;
+        var source = report.Guess >= 0 ? report.Guess : report.Sources.Count > 0 ? 0 : -1;
+        if (source >= 0)
+            PortFit(part, source);
+        else
+            SetStatus(Loc.T("No body mod to port from is installed for this piece's race."), true);
+    }
+
+    /// <summary> The copies saved of a piece, newest first, with whether each is still in the library. </summary>
+    private IReadOnlyList<FitHistoryEntry> HistoryOf(PartKey part)
+    {
+        if (!_data.FitHistory.TryGetValue(part.ToString(), out var list) || list.Count == 0)
+            return Array.Empty<FitHistoryEntry>();
+        return list.AsEnumerable().Reverse().Select(h =>
+        {
+            var mod = _library.Mod(h.Folder);
+            var key = mod is null ? (PartKey?)null : _library.PartsOf(h.Folder).FirstOrDefault(p => p.Key.Socket == part.Socket)?.Key;
+            return new FitHistoryEntry(mod?.Name ?? h.Name, (FitChangeKind)Enum.Parse(typeof(FitChangeKind), h.Kind.Length > 0 ? h.Kind : nameof(FitChangeKind.Fix)), h.From,
+                h.MadeUtc, key);
+        }).ToList();
     }
 
     private void StopFit()

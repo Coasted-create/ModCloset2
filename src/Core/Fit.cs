@@ -99,6 +99,9 @@ public sealed class FitAsk
     /// </summary>
     public IReadOnlyDictionary<string, Matrix4x4>? Pose { get; init; }
 
+    /// <summary> How strict the check is: below 0 relaxed, 0 normal, above 0 strict. </summary>
+    public int Strictness { get; init; }
+
     /// <summary> Installed body mods (name, full folder path) the piece could be ported from. Empty: none offered. </summary>
     public IReadOnlyList<(string Name, string Folder)> BodyMods { get; init; } = Array.Empty<(string, string)>();
 }
@@ -211,6 +214,12 @@ public readonly record struct FitView(FitState State, FitReport? Report)
     public FitReport? InPose { get; init; }
     public bool PoseChecking { get; init; }
 
+    /// <summary> How strict the check is for the body you wear: -1 relaxed, 0 normal, 1 strict. </summary>
+    public int Strictness { get; init; }
+
+    /// <summary> Copies of the piece saved with a changed fit, newest first. </summary>
+    public IReadOnlyList<FitHistoryEntry> History { get; init; } = Array.Empty<FitHistoryEntry>();
+
     /// <summary> The piece is open in Blender, or being opened (null: it is not). </summary>
     public FitBlenderView? Blender { get; init; }
 
@@ -222,3 +231,6 @@ public sealed record FitChangeView(FitChangeKind Kind, string From, bool Working
 
 /// <summary> A piece sent to Blender: being opened, open (waiting for it to come back), or why it could not be opened. </summary>
 public sealed record FitBlenderView(bool Opening, string Problem);
+
+/// <summary> A copy of a piece saved with a changed fit. <paramref name="Part"/>: its piece in the library (null when it is gone). </summary>
+public sealed record FitHistoryEntry(string Name, FitChangeKind Kind, string From, DateTime MadeUtc, PartKey? Part);

@@ -439,6 +439,8 @@ public sealed partial class WindowFace
 
             y = FitChangeBlock(x, y + P(8), w, part, report, fit, draw);
             y = FitPoseBlock(x, y, w, part, fit, draw);
+            y = FitHistoryBlock(x, y, w, fit, draw);
+            y = FitStrictnessRow(x, y + P(4), w, fit, draw);
             y = FitBlenderBlock(x, y, w, part, fit, draw);
         }
 
@@ -588,6 +590,68 @@ public sealed partial class WindowFace
         }
 
         return y;
+    }
+
+    /// <summary> How strict the check is for the body you wear: three small choices on one line. </summary>
+    private float FitStrictnessRow(float x, float y, float w, FitView fit, bool draw)
+    {
+        var lh    = _c.LineHeight(Theme.Small);
+        var label = Loc.T("How strict:");
+        var lw    = _c.Measure(label, Theme.Small).X + P(8);
+        if (draw)
+            Painter.TextIn(_c, new Rect(x, y + P(6), lw, lh), label, Theme.Small, Theme.Muted);
+        var bx = x + lw;
+        foreach (var (level, text) in new[] { (-1, Loc.T("Relaxed")), (0, Loc.T("Normal")), (1, Loc.T("Strict")) })
+        {
+            var on  = fit.Strictness == level;
+            var bw  = Painter.ButtonWidth(_c, text, Theme.Small, P(8));
+            var box = new Rect(bx, y, bw, P(26));
+            Stats.Places["fit-strict/" + level] = box;
+            if (draw && Painter.Button(_ui, "fit-strict/" + level, box, text, on ? ButtonKind.Primary : ButtonKind.Quiet, true, Theme.Small).Clicked && !on)
+                _s.SetFitStrictness(level);
+            bx += bw + P(4);
+        }
+
+        return y + P(30);
+    }
+
+    /// <summary> The copies of the piece saved with a changed fit: each can be tried on (the original is the piece itself). </summary>
+    private float FitHistoryBlock(float x, float y, float w, FitView fit, bool draw)
+    {
+        if (fit.History.Count == 0)
+            return y;
+        var lh = _c.LineHeight(Theme.Caption);
+        if (draw)
+            Painter.TextIn(_c, new Rect(x, y, w, lh), Loc.T("Saved copies (the original stays as it is):"), Theme.Caption, Theme.Muted);
+        y += lh + P(4);
+        var i = 0;
+        foreach (var h in fit.History.Take(6))
+        {
+            var what = h.Kind switch
+            {
+                FitChangeKind.Port    => Loc.F("ported from {0}", h.From),
+                FitChangeKind.Blender => Loc.T("edited in Blender"),
+                FitChangeKind.Fill    => Loc.T("holes filled"),
+                _                     => Loc.T("fit fixed"),
+            };
+            var tryText = Loc.T("Try on");
+            var tw      = Painter.ButtonWidth(_c, tryText, Theme.Small, P(8));
+            var text    = h.Part is null ? Loc.F("{0}, {1} (not in your mods any more)", what, h.MadeUtc.ToLocalTime().ToString("d")) : $"{what}, {h.MadeUtc.ToLocalTime():d}";
+            if (draw)
+                Painter.TextIn(_c, new Rect(x, y + P(4), w - tw - P(8), lh), Painter.Fit(_c, text, w - tw - P(8), Theme.Caption), Theme.Caption, Theme.Text);
+            if (h.Part is { } key)
+            {
+                var box = new Rect(x + w - tw, y, tw, P(26));
+                Stats.Places["fit-history/" + i] = box;
+                if (draw && Painter.Button(_ui, "fit-history/" + i, box, tryText, ButtonKind.Outline, true, Theme.Small).Clicked)
+                    _s.Try(key);
+            }
+
+            y += P(30);
+            ++i;
+        }
+
+        return y + P(4);
     }
 
     /// <summary> The check in the pose you stood in when you asked: its lines, and a button to forget it or check again. </summary>

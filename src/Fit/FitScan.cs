@@ -10,6 +10,18 @@ public sealed record FitTuning
 {
     public static readonly FitTuning Default = new();
 
+    /// <summary>
+    /// The numbers for a strictness: below 0 relaxed (only clear problems: twice the depths, more points), 0 the default,
+    /// above 0 strict (half the depths, fewer points).
+    /// </summary>
+    public static FitTuning For(int strictness)
+        => strictness switch
+        {
+            < 0 => Default with { ShowThrough = 0.004f, SeamGap = 0.012f, MinPoints = 10 },
+            > 0 => Default with { ShowThrough = 0.0008f, SeamGap = 0.003f, MinPoints = 2 },
+            _   => Default,
+        };
+
     /// <summary> Your body must stand out of the piece by more than this to count as showing through. </summary>
     public float ShowThrough { get; init; } = 0.0015f;
 

@@ -18,7 +18,7 @@ public sealed class FitChecker : IFitChecker
     public const long MaxModelBytes = 64L << 20;
 
     public int Version
-        => 2;
+        => 3;
 
     /// <summary> The slots of the bare body, as their file names say, and the socket each is. </summary>
     public static readonly (string Suffix, Socket Socket)[] BodySlots =
@@ -62,6 +62,7 @@ public sealed class FitChecker : IFitChecker
         public List<ModelData> Others = new();
         public string BodyMod = string.Empty;
         public IReadOnlyDictionary<string, Matrix4x4>? Pose;
+        public FitTuning Tuning = FitTuning.Default;
 
         public void Dispose()
             => Source.Dispose();
@@ -128,6 +129,7 @@ public sealed class FitChecker : IFitChecker
             loaded.Bytes    = bytes;
             loaded.Model    = model;
             loaded.Race     = race;
+            loaded.Tuning   = FitTuning.For(ask.Strictness);
             loaded.Pose     = ask.Pose is { Count: > 0 } ? ask.Pose : null;
             loaded.BodyMod  = mods.Where(m => m.Length > 0).GroupBy(m => m).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? string.Empty;
             return (loaded, null);
@@ -179,7 +181,7 @@ public sealed class FitChecker : IFitChecker
         var piece     = FitMesh.From(Posed(new[] { model }), l.Race);
         var ownBody   = FitMesh.From(Posed(l.Own), l.Race);
         var otherBody = FitMesh.From(Posed(l.Others), l.Race);
-        var problems  = FitScan.Run(piece, ownBody, otherBody, FitTuning.Default, stop);
+        var problems  = FitScan.Run(piece, ownBody, otherBody, l.Tuning, stop);
         return new FitReport
         {
             ModelGamePath = l.GamePath,
@@ -251,7 +253,7 @@ public sealed class FitChecker : IFitChecker
         stop.ThrowIfCancellationRequested();
 
         var movedPiece = FitMesh.From(moved, l.Race);
-        var fix        = FitFix.Fix(movedPiece, others, FitTuning.Default, stop);
+        var fix        = FitFix.Fix(movedPiece, others, l.Tuning, stop);
         if (fix.Any(m => m != Vector3.Zero))
         {
             var second = new DisplacementField(movedPiece, fix);

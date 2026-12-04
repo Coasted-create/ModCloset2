@@ -843,5 +843,13 @@
   "{0} holes closed with {1} triangles.": "{0} Löcher mit {1} Dreiecken geschlossen.",
   "Looking for holes to close…": "Löcher zum Schließen werden gesucht …",
   "There are no gaps to fill.": "Es gibt keine Lücken zu füllen.",
-  "The gaps are not holes in the piece that can be closed: the piece ends there.": "Die Lücken sind keine Löcher im Teil, die sich schließen lassen: Das Teil endet dort."
+  "The gaps are not holes in the piece that can be closed: the piece ends there.": "Die Lücken sind keine Löcher im Teil, die sich schließen lassen: Das Teil endet dort.",
+  "How strict:": "Wie streng:",
+  "Relaxed": "Locker",
+  "Normal": "Normal",
+  "Strict": "Streng",
+  "Saved copies (the original stays as it is):": "Gespeicherte Kopien (das Original bleibt, wie es ist):",
+  "Try on": "Anprobieren",
+  "{0}, {1} (not in your mods any more)": "{0}, {1} (nicht mehr in deinen Mods)",
+  "No body mod to port from is installed for this piece's race.": "Für das Volk dieses Teils ist keine Körper-Mod installiert, von der übertragen werden kann."
 }

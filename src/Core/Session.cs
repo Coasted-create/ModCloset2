@@ -499,6 +499,16 @@ public interface IClosetSession
 
     /// <summary> Forgets the check in a pose. </summary>
     void DropFitInPose(PartKey part) { }
+
+    /// <summary> Sets how strict the fit check is for the body you wear (-1 relaxed, 0 normal, 1 strict). </summary>
+    void SetFitStrictness(int strictness) { }
+
+    /// <summary>
+    /// Ports a piece to the body you wear or are trying on, from the body its names point to (or the first installed
+    /// one), checking it first when needed. The result shows in <see cref="FitView.Change"/>; <see cref="SaveFitChange"/>
+    /// saves it. For the new look's clothes step.
+    /// </summary>
+    void PortToMyBody(PartKey part) { }
     void Rescan();
 
     /// <summary> Writes the census file (what the mods contain, for tuning the detection) and reports where it is in Status. </summary>

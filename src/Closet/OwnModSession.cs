@@ -475,6 +475,9 @@ public sealed partial class ClosetSession
 
         /// <summary> A fit change saved as a new mod: a piece of its own, not noted as a copy of the original. </summary>
         public bool Fitted;
+
+        /// <summary> A fit change: called when it is written (with its folder) or not (null). </summary>
+        public Action<string?>? WhenDone;
     }
 
     /// <summary> The new mod being written (one at a time). </summary>
@@ -497,7 +500,7 @@ public sealed partial class ClosetSession
     /// A fit change saved as a new mod (FitSession): the copy of the piece with its changed model, named after the piece
     /// and the change ("Summer Set · Top (fitted to Rue L)"). It is not noted as a copy: the original keeps its card.
     /// </summary>
-    private bool StartOwnWrite(PartKey part, string what, IReadOnlyDictionary<string, byte[]> replace, string changed)
+    private bool StartOwnWrite(PartKey part, string what, IReadOnlyDictionary<string, byte[]> replace, string changed, Action<string?> done)
     {
         if (!OwnModsOn)
             return false;
@@ -509,7 +512,11 @@ public sealed partial class ClosetSession
             return false;
         }
 
-        return MakeOwnModCore(part, FreeName($"{entry.Name} ({what})"), Hands.Both, replace, changed);
+        if (!MakeOwnModCore(part, FreeName($"{entry.Name} ({what})"), Hands.Both, replace, changed))
+            return false;
+        if (_ownWrite is { } job)
+            job.WhenDone = done;
+        return true;
     }
 
     private bool MakeOwnModCore(PartKey part, string name, Hands to, IReadOnlyDictionary<string, byte[]>? replace, string changed)
@@ -635,7 +642,7 @@ public sealed partial class ClosetSession
     private void Finish(OwnWrite job)
     {
         if (job.Fitted)
-            FitSaved(job.Error is null && !job.Stopped);
+            job.WhenDone?.Invoke(job.Error is null && !job.Stopped && job.Folder is { Length: > 0 } f ? f : null);
         if (job.Stopped || job.Stop.IsCancellationRequested)
             return;
         var entry = job.Entry;
