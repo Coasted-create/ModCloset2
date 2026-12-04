@@ -151,6 +151,9 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         }
 
         ResolveKeeps();
+        TendBasics();
+        TendDesigns();
+        TendWear();
 
         SettleMove();
 
@@ -1150,8 +1153,15 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         foreach (var socket in ShowingSockets)
             foreach (var mod in _wardrobe.ShowingIn(socket))
                 if (_byMod.TryGetValue(mod, out var parts) && parts.FirstOrDefault(p => p.Key.Socket == socket) is { } part && _wardrobe.IsOn(part.Key)
-                 && NumberShows(part))
+                 // a face model the game has loaded from the mod is on, whatever number the closet read for it
+                 && (socket == Socket.Face || NumberShows(part)))
                     on.Add(part.Key);
+        // a face sculpt whose model another mod supplies (lashes, a correction for a body) still shows with its other
+        // files (they count as the face's textures): it is on as well
+        foreach (var mod in _wardrobe.ShowingIn(Socket.FaceTextures))
+            if (_byMod.TryGetValue(mod, out var parts) && parts.FirstOrDefault(p => p.Key.Socket == Socket.Face) is { } face && !on.Contains(face.Key)
+             && _wardrobe.IsOn(face.Key) && NumberShows(face))
+                on.Add(face.Key);
         foreach (var key in _notWorn.Keys)
             if (_wardrobe.IsOn(key))
                 on.Add(key);
@@ -2673,7 +2683,9 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         var lead = LeadOf(part);
         // a ring makes room on its own finger only: the other hand keeps what is tried there
         var hand = part.Socket == Socket.Rings && _byKey.TryGetValue(part, out var ring) ? TryHand(ring) : Hands.Both;
-        _tries.RemoveAll(t => SameLayer(t.Key, part) && (part.Socket != Socket.Rings || HasHand(t.Hand, hand))
+        // (a new look's skin and makeup stack: what is tried there stays, and only a take-off of this very part goes)
+        var stacks = StacksNow(part);
+        _tries.RemoveAll(t => (stacks ? t.Key == part : SameLayer(t.Key, part) && (part.Socket != Socket.Rings || HasHand(t.Hand, hand)))
          || !t.Nothing && t.Key != part && LeadOf(t.Key) == lead);
         _tries.Add(new TryEntry { Key = part, Version = _data.Versions.GetValueOrDefault(part.ToString()), Hand = hand });
         UseOf(part).TriedUtc = _now();
@@ -2753,6 +2765,7 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
     /// <summary> Sends the whole try list to the wardrobe (it replaces what was tried before). </summary>
     private void PreviewTries()
     {
+        _newLookWalk?.BeforePreview();
         if (_tries.Count == 0)
             _wardrobe.PutBack();
         else
@@ -3153,6 +3166,10 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
     }
 
     public void Keep()
+        => KeepNamed(null);
+
+    /// <param name="named"> What the step is called in the history and the status line (null: what is tried). </param>
+    private void KeepNamed(string? named)
     {
         Sync();
         // a "Wear on" waiting for a move is not made after a Keep (it would try or move something after it)
@@ -3166,11 +3183,17 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         }
 
         var now  = _now();
-        var name = _trying.Name.Length > 0 ? _trying.Name : NameOf(_tries[0].Key);
+        var name = named ?? (_trying.Name.Length > 0 ? _trying.Name : NameOf(_tries[0].Key));
         var step = Guid.NewGuid();
         var requests = TryRequests(keep: true);
         _wardrobe.Keep(step, Loc.F("Keep {0}", name), requests);
         _resolving = (step, _tries.ToList());
+        // a new look's design waits for this step
+        if (_designNext is { } design)
+        {
+            _designDue  = design with { Step = step };
+            _designNext = null;
+        }
         // a hair, face, tail or ear part kept with options for another number than the one it shows with: it is on, and
         // stays on, but nothing of it shows; the status line says so instead of "Kept"
         var unseen = requests.Where(r => !r.Nothing && _byKey.TryGetValue(r.Key, out var kp)
@@ -3182,7 +3205,9 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         // a look's colours are kept with its pieces, in the same step: one Undo takes both back. Whether the Keep worked is
         // known when the wardrobe has run its step: then it counts (LastKept, Steps); if it failed, the try is whole again
         var colours = EndColourTry(true);
-        PushUndo(new UndoEntry { Step = step, What = name, OutfitStep = true, Restore = RestoreColours(colours) });
+        var restoreColours = RestoreColours(colours);
+        var restoreMore    = _keepRestore;
+        PushUndo(new UndoEntry { Step = step, What = name, OutfitStep = true, Restore = restoreMore is null ? restoreColours : () => { restoreColours?.Invoke(); restoreMore(); } });
         _keeping.Add(new PendingKeep(step, _lookTry, colours));
         _lookTry = null;
         SetStatus(unseen is not null ? Loc.F("{0} is on, but it does not show on your character with the options chosen: pick another option above.", unseen)
@@ -3266,6 +3291,8 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
     public void PutBack()
     {
         Sync();
+        // a new look is the try: putting everything back (the window closing, too) ends it
+        _newLookWalk?.Stopped();
         // a "Wear on" waiting for a move is not made after the user put everything back
         _nextMove = null;
         EndColourTry(false);

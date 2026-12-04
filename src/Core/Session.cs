@@ -485,6 +485,10 @@ public interface IClosetSession
     ILooks? Looks
         => null;
 
+    /// <summary> Making a new look step by step (src/Core/NewLook.cs), or null. </summary>
+    INewLook? NewLook
+        => null;
+
     /// <summary>
     /// The cards of one shelf in the closet's order, without changing what is selected, searched or filtered in the
     /// window (the "On you" face flips through a shelf this way).

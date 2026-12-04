@@ -70,6 +70,8 @@ public sealed class Ipc : IDisposable
     private readonly ICallGateSubscriber<int, byte, ulong, IReadOnlyList<byte>, uint, ulong, int> _glamourerSetItem;
     private readonly ICallGateSubscriber<string, string, (int, Guid)> _glamourerAddDesign;
     private readonly ICallGateSubscriber<Guid, int> _glamourerDeleteDesign;
+    private readonly ICallGateSubscriber<Guid, int, uint, ulong, int> _glamourerApplyDesign;
+    private readonly ICallGateSubscriber<Guid, string, ulong, int> _glamourerUpdateDesign;
 
     private DateTime _lastRefresh = DateTime.MinValue;
 
@@ -123,6 +125,9 @@ public sealed class Ipc : IDisposable
         // Glamourer's designs (API 1.x, DesignsApi.AddDesign / DeleteDesign: a design from JSON or base64 text, by name)
         _glamourerAddDesign    = pi.GetIpcSubscriber<string, string, (int, Guid)>("Glamourer.AddDesign");
         _glamourerDeleteDesign = pi.GetIpcSubscriber<Guid, int>("Glamourer.DeleteDesign");
+        _glamourerApplyDesign  = pi.GetIpcSubscriber<Guid, int, uint, ulong, int>("Glamourer.ApplyDesign");
+        // changes a design in place (it keeps its id, so automation that points at it still does); newer Glamourer only
+        _glamourerUpdateDesign = pi.GetIpcSubscriber<Guid, string, ulong, int>("Glamourer.UpdateDesign");
 
         Refresh(force: true);
     }
@@ -388,6 +393,33 @@ public sealed class Ipc : IDisposable
 
     public int DeleteDesign(Guid id)
         => Call("Glamourer.DeleteDesign", () => _glamourerDeleteDesign.InvokeFunc(id), CallFailed);
+
+    public const int GlamourerDesignNotFound = 4;
+
+    /// <summary>
+    /// Changes a Glamourer design in place from a design text (JSON), every section of it: Glamourer's code; null when this
+    /// Glamourer does not offer it (no such IPC: an older version), or Glamourer is not there.
+    /// </summary>
+    public int? UpdateDesign(Guid id, string design)
+    {
+        var started = FrameReport.CallStarted();
+        try
+        {
+            return _glamourerUpdateDesign.InvokeFunc(id, design, 0);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            FrameReport.CallEnded("Glamourer.UpdateDesign", started);
+        }
+    }
+
+    /// <summary> Puts a Glamourer design on an object (equipment and customization, once): Glamourer's code. </summary>
+    public int ApplyDesign(Guid id, int objectIndex)
+        => Call("Glamourer.ApplyDesign", () => _glamourerApplyDesign.InvokeFunc(id, objectIndex, 0, FlagOnce | FlagEquipment | FlagCustomization), CallFailed);
 
     public int SetItem(int objectIndex, byte slot, ulong itemId)
         => Call("Glamourer.SetItem", () => _glamourerSetItem.InvokeFunc(objectIndex, slot, itemId, NoStains, 0, FlagOnce), CallFailed);

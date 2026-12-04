@@ -66,6 +66,85 @@ public sealed class PartUse
     public DateTime TriedUtc { get; set; }
 }
 
+/// <summary> One mod a saved new look turns on, as its Glamourer design holds it. </summary>
+[Serializable]
+public sealed class SavedLookMod
+{
+    public string Mod { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary> Its priority in the collection when the look was saved; null when not known (Glamourer then leaves it). </summary>
+    public int? Priority { get; set; }
+    public Dictionary<string, List<string>> Options { get; set; } = new();
+
+    /// <summary> Clothes picked with the look: the gear slot (the socket as a number) and the game item worn through; -1: not clothes. </summary>
+    public int Socket { get; set; } = -1;
+    public ulong Item { get; set; }
+}
+
+/// <summary>
+/// A look made with "New look" and saved as a Glamourer design: what it turns on, and who it is for. Kept so the design's
+/// list of mods to turn off (every other body, skin, face and makeup) can be made again when mods come or go.
+/// </summary>
+[Serializable]
+public sealed class SavedNewLook
+{
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary> The design Glamourer made for it. </summary>
+    public Guid DesignId { get; set; }
+
+    /// <summary> In the order they go on (the lowest layer first). </summary>
+    public List<SavedLookMod> Mods { get; set; } = new();
+
+    /// <summary> Glamourer's customize numbers the design holds, and which of them it puts on. </summary>
+    public Dictionary<string, int> Numbers { get; set; } = new();
+    public List<string> Apply { get; set; } = new();
+
+    /// <summary> The character's colours the design sets (key → 0xRRGGBB). </summary>
+    public Dictionary<string, uint> Colours { get; set; } = new();
+
+    /// <summary> The mods it turned off when it was last written (folders, sorted). </summary>
+    public List<string> Off { get; set; } = new();
+
+    /// <summary> The jobs (abbreviations) and seasons (0 spring … 3 winter) it is put on by itself for. </summary>
+    public List<string> Jobs { get; set; } = new();
+    public List<int> Seasons { get; set; } = new();
+
+    /// <summary> Names of mods it should have that the library does not (a look pack from someone else). </summary>
+    public List<string> Missing { get; set; } = new();
+    public DateTime SavedUtc { get; set; }
+}
+
+/// <summary> One pick of a new look's draft. </summary>
+[Serializable]
+public sealed class DraftPick
+{
+    /// <summary> The part (<see cref="PartKey.ToString"/>). </summary>
+    public string Part { get; set; } = string.Empty;
+
+    /// <summary> It comes off (a "nothing" pick of a thing that was on). </summary>
+    public bool Nothing { get; set; }
+    public int Version { get; set; }
+    public int Hand { get; set; }
+    public Dictionary<string, List<string>>? Options { get; set; }
+}
+
+/// <summary> A new look that was not finished: what was picked so far, in the order it goes on. </summary>
+[Serializable]
+public sealed class NewLookDraft
+{
+    public string Name { get; set; } = string.Empty;
+    public string Step { get; set; } = string.Empty;
+    public List<DraftPick> Picks { get; set; } = new();
+
+    /// <summary> The Basics that were changed (Glamourer's customize keys, and the colours). </summary>
+    public Dictionary<string, int> Numbers { get; set; } = new();
+    public Dictionary<string, uint> Colours { get; set; } = new();
+    public bool NoDesign { get; set; }
+    public DateTime SavedUtc { get; set; }
+}
+
 /// <summary>
 /// What the closet remembers about the user's sorting and use. Kept in the plugin's settings (Dalamud saves them as JSON).
 /// Parts are keyed by <see cref="PartKey.ToString"/>. No Dalamud types.
@@ -128,6 +207,12 @@ public sealed class ClosetData
     /// <summary> Mods the closet made of one thing of another mod: new mod's folder → where it came from. </summary>
     public Dictionary<string, OwnCopy> Copies { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary> The looks made with "New look" that are Glamourer designs. </summary>
+    public List<SavedNewLook> NewLooks { get; set; } = new();
+
+    /// <summary> New looks that were not finished. </summary>
+    public List<NewLookDraft> NewLookDrafts { get; set; } = new();
+
     /// <summary> Moves what is remembered about a mod when Penumbra renames its directory. </summary>
     public bool RenameMod(string oldDirectory, string newDirectory)
     {
@@ -185,6 +270,27 @@ public sealed class ClosetData
             c.From  = newDirectory;
             changed = true;
         }
+
+        // a saved new look keeps turning the renamed mod on (and off, in the others)
+        foreach (var look in NewLooks)
+        {
+            foreach (var mod in look.Mods.Where(m => m.Mod.Equals(oldDirectory, StringComparison.OrdinalIgnoreCase)))
+            {
+                mod.Mod = newDirectory;
+                changed = true;
+            }
+
+            for (var i = 0; i < look.Off.Count; ++i)
+                if (look.Off[i].Equals(oldDirectory, StringComparison.OrdinalIgnoreCase))
+                    look.Off[i] = newDirectory;
+        }
+
+        foreach (var pick in NewLookDrafts.SelectMany(d => d.Picks))
+            if (PartKey.TryParse(pick.Part, out var key) && key.Mod.Equals(oldDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                pick.Part = new PartKey(newDirectory, key.Socket).ToString();
+                changed   = true;
+            }
 
         return changed;
     }

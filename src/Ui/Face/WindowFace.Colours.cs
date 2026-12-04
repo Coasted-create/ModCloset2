@@ -620,11 +620,31 @@ public sealed partial class WindowFace
 
     /// <summary> The picker is open on one of a look's colours of yours (the look sheet), not on the outfit's colours. </summary>
     private static bool IsSheetPick(PickTarget t)
-        => t.Area == SheetColourArea && t.Bar is not null && t.Bar.StartsWith("sheet:", StringComparison.Ordinal);
+        => t.Area == SheetColourArea && t.Bar is not null && (t.Bar.StartsWith("sheet:", StringComparison.Ordinal) || IsBasicsPick(t));
+
+    /// <summary> The picker is open on one of a new look's Basics colours (skin, hair, eyes, lips). </summary>
+    private static bool IsBasicsPick(PickTarget t)
+        => t.Area == SheetColourArea && t.Bar is not null && t.Bar.StartsWith("basics:", StringComparison.Ordinal);
+
+    /// <summary> The colour's key of such a pick ("sheet:hair" → "hair"). </summary>
+    private static string OwnKey(PickTarget t)
+        => t.Bar![(t.Bar!.IndexOf(':') + 1)..];
 
     private void SendPick(IOutfitColours? oc, PickTarget t, bool done)
     {
         var rgb = ColourMath.FromHsv(_pickH, _pickS, _pickV);
+        if (IsBasicsPick(t))
+        {
+            // a new look's colour of yours: on the character when the drag ends
+            if (done && Walk is { } walk)
+            {
+                _pickSent = rgb;
+                walk.SetBasicColour(OwnKey(t), rgb);
+            }
+
+            return;
+        }
+
         if (IsSheetPick(t))
         {
             // a look's colour of yours: one undo step for the whole drag, on letting go
@@ -651,7 +671,10 @@ public sealed partial class WindowFace
     private void Picker(IOutfitColours? oc, PickTarget t)
     {
         var sheetPick  = IsSheetPick(t);
-        var sheetColour = sheetPick ? CurrentSheet?.Colours.FirstOrDefault(c => c.Key == t.Bar![6..]) : null;
+        var basicsPick = IsBasicsPick(t);
+        var sheetColour = basicsPick
+            ? Walk?.BasicsColours.Where(c => c.Key == OwnKey(t)).Select(c => new SheetColour { Key = c.Key, Name = c.Name, Rgb = c.Rgb, Keep = Keep.Saved }).FirstOrDefault()
+            : sheetPick ? CurrentSheet?.Colours.FirstOrDefault(c => c.Key == t.Bar![6..]) : null;
         if (sheetPick && sheetColour is null || !sheetPick && oc is null)
         {
             // the look or its colour went away while the picker was open
@@ -676,7 +699,8 @@ public sealed partial class WindowFace
         var inner = w - P(28);
         var title = sheetColour is not null ? sheetColour.Name : wholePiece ? Loc.T("The whole piece") : area?.Label ?? Loc.F("{0} colour", RoleName(t.Role));
         var note  = sheetColour is not null || wholePiece ? string.Empty : area?.ShareText ?? Loc.T("everything that follows it");
-        var foot  = sheetColour is not null ? Loc.T("The look puts this colour on you; it is saved when you let go.")
+        var foot  = basicsPick ? Loc.T("It shows on you when you let go.")
+            : sheetColour is not null ? Loc.T("The look puts this colour on you; it is saved when you let go.")
             : wholePiece ? Loc.T("Every part of it takes this colour, as a dye would.")
             : area is null ? Loc.T("Everything that follows this colour changes with it.") : Loc.T("This area is lit up on your character while you point at it.");
         var follows = new List<ColourRole>();
