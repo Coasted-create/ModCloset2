@@ -51,6 +51,10 @@ lets you try one on with a click, and keeps it only when you say so.
   is usually installed, or set with `/closet2 blender <path of blender.exe>`). Move points or delete faces there, press
   "Send back to Mod Closet" in the Mod Closet tab of Blender's sidebar, and the panel shows how it fits now, ready to
   save as a new mod. New faces come back too; their new points take the UVs and weights of the nearest old point.
+- **See it in 3D.** "Show it in 3D" draws the piece on your body, turned in 45 degree steps: red where your body shows
+  through, blue where the cloth stands far off. Ports learn from mods you own that offer a piece in two sizes, and
+  cloth that hangs from the game's physics bones (skirts, coat tails) is only a warning, since the game's physics
+  usually pushes it off.
 - **Make it its own mod.** Copy one piece out of a big mod into a new mod of its own. The mod it comes from is not
   changed.
 - **Only things to wear.** Animations, effects, sounds and other files that are nothing to wear are hidden; a switch in
