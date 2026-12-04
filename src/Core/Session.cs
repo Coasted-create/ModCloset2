@@ -490,6 +490,12 @@ public interface IClosetSession
 
     /// <summary> Stops waiting for the piece to come back from Blender (Blender itself stays open). </summary>
     void CloseBlender(PartKey part) { }
+
+    /// <summary> Checks the piece in the pose you stand in now (shown in <see cref="FitView.InPose"/>). </summary>
+    void CheckFitInPose(PartKey part) { }
+
+    /// <summary> Forgets the check in a pose. </summary>
+    void DropFitInPose(PartKey part) { }
     void Rescan();
 
     /// <summary> Writes the census file (what the mods contain, for tuning the detection) and reports where it is in Status. </summary>

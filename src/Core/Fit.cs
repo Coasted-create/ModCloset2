@@ -63,6 +63,9 @@ public sealed class FitReport
     /// <summary> The source the piece is most likely made for, as its names say (an index into <see cref="Sources"/>), or -1. </summary>
     public int Guess { get; init; } = -1;
 
+    /// <summary> Checked in the pose the character stood in (not the standing pose the model is made in). </summary>
+    public bool Posed { get; init; }
+
     public bool Checked
         => Problem.Length == 0;
 
@@ -89,6 +92,12 @@ public sealed class FitAsk
     /// game's own). Null when nothing can be read. Called on the checker's thread; must be safe there.
     /// </summary>
     public Func<string, (byte[] Bytes, string Mod)?>? Body { get; init; }
+
+    /// <summary>
+    /// The pose to check in (plan phase 5): a skin matrix per bone name, from the pose as made to the pose now (row
+    /// vectors). Null: the standing pose the model is made in.
+    /// </summary>
+    public IReadOnlyDictionary<string, Matrix4x4>? Pose { get; init; }
 
     /// <summary> Installed body mods (name, full folder path) the piece could be ported from. Empty: none offered. </summary>
     public IReadOnlyList<(string Name, string Folder)> BodyMods { get; init; } = Array.Empty<(string, string)>();
@@ -190,6 +199,10 @@ public readonly record struct FitView(FitState State, FitReport? Report)
 {
     /// <summary> A change being worked out or done for the piece (null: none asked for). </summary>
     public FitChangeView? Change { get; init; }
+
+    /// <summary> The check in the pose you stood in when you asked for it (null: not asked, or still checking: see <see cref="PoseChecking"/>). </summary>
+    public FitReport? InPose { get; init; }
+    public bool PoseChecking { get; init; }
 
     /// <summary> The piece is open in Blender, or being opened (null: it is not). </summary>
     public FitBlenderView? Blender { get; init; }

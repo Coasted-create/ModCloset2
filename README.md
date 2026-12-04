@@ -39,7 +39,9 @@ lets you try one on with a click, and keeps it only when you say so.
 - **On you.** Point at a part of your character to flip through that shelf.
 - **Fit on your body.** The panel of a top, gloves, legs or shoes checks how the piece sits on the body you wear (your
   body mod, as Penumbra uses it): where your body shows through, where there is a hole or gap, and seams that stand
-  off. Standing pose only; nothing is changed by the check.
+  off. Nothing is changed by the check. It looks at the standing pose the model is made in; "Check in your pose"
+  checks it again in the pose your character stands in right now (an emote, a /gpose pose), with your body in the
+  same pose.
 - **Fix and port the fit.** From the same panel, "Fix automatically" pushes the piece out where your body shows
   through and pulls seams onto the body; or port it from the body it was made for (each size of your installed body
   mods, such as Rue S, M or L) to the body you wear. You see how it fits after the change before anything is written,

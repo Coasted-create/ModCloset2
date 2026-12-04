@@ -61,6 +61,7 @@ public sealed class FitChecker : IFitChecker
         public List<ModelData> Own = new();
         public List<ModelData> Others = new();
         public string BodyMod = string.Empty;
+        public IReadOnlyDictionary<string, Matrix4x4>? Pose;
 
         public void Dispose()
             => Source.Dispose();
@@ -127,6 +128,7 @@ public sealed class FitChecker : IFitChecker
             loaded.Bytes    = bytes;
             loaded.Model    = model;
             loaded.Race     = race;
+            loaded.Pose     = ask.Pose is { Count: > 0 } ? ask.Pose : null;
             loaded.BodyMod  = mods.Where(m => m.Length > 0).GroupBy(m => m).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? string.Empty;
             return (loaded, null);
         }
@@ -150,6 +152,8 @@ public sealed class FitChecker : IFitChecker
             return refusal!;
         using var l = loaded;
         var report  = Scan(l, l.Model, watch, stop);
+        if (l.Pose is not null)
+            return report;
         var sources = Sources(ask, l.Race, l.Suffix, stop);
         return new FitReport
         {
@@ -169,9 +173,12 @@ public sealed class FitChecker : IFitChecker
 
     private static FitReport Scan(Loaded l, ModelData model, Stopwatch watch, CancellationToken stop)
     {
-        var piece     = FitMesh.From(model, l.Race);
-        var ownBody   = FitMesh.From(l.Own, l.Race);
-        var otherBody = FitMesh.From(l.Others, l.Race);
+        // in a pose: the piece and the body skinned by it, as the game draws them
+        List<ModelData> Posed(IEnumerable<ModelData> list)
+            => l.Pose is { } pose ? list.Select(m => Posing.Apply(m, pose)).ToList() : list.ToList();
+        var piece     = FitMesh.From(Posed(new[] { model }), l.Race);
+        var ownBody   = FitMesh.From(Posed(l.Own), l.Race);
+        var otherBody = FitMesh.From(Posed(l.Others), l.Race);
         var problems  = FitScan.Run(piece, ownBody, otherBody, FitTuning.Default, stop);
         return new FitReport
         {
@@ -184,6 +191,7 @@ public sealed class FitChecker : IFitChecker
             PiecePoints   = piece.Positions.Length,
             BodyPoints    = ownBody.Positions.Length + otherBody.Positions.Length,
             Milliseconds  = watch.Elapsed.TotalMilliseconds,
+            Posed         = l.Pose is not null,
         };
     }
 

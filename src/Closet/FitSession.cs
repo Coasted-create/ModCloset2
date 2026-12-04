@@ -40,8 +40,12 @@ public sealed partial class ClosetSession
         PickUpFitChange();
         var change  = FitChangeOf(part, stamp);
         var blender = BlenderOf(part, stamp);
+        var posed   = PosedOf(part, stamp);
         if (_fits.TryGetValue(part, out var known) && known.Stamp == stamp)
-            return new FitView(FitState.Done, known.Report) { Change = change, Blender = blender };
+            return new FitView(FitState.Done, known.Report)
+            {
+                Change = change, Blender = blender, InPose = posed?.Report, PoseChecking = posed is { Report: null },
+            };
         if (_fitRunning is { } run && run.Key == part && run.Stamp == stamp)
             return new FitView(FitState.Checking, null);
 
@@ -347,8 +351,96 @@ public sealed partial class ClosetSession
         return new FitBlenderView(false, job.Problem);
     }
 
+    // ======== in your current pose (plan phase 5) ========
+
+    /// <summary> The pose the player stands in now: a skin matrix per bone. Framework thread; null or empty when unknown. </summary>
+    public Func<IReadOnlyDictionary<string, System.Numerics.Matrix4x4>?>? FitPose { get; set; }
+
+    private sealed class PosedJob
+    {
+        public PartKey Key;
+        public string Stamp = string.Empty;
+        public Task<FitReport>? Task;
+        public CancellationTokenSource Stop = new();
+        public FitReport? Report;
+    }
+
+    /// <summary> The check of one piece in the pose the player stood in when it was asked for. </summary>
+    private PosedJob? _posed;
+
+    public void CheckFitInPose(PartKey part)
+    {
+        if (FitChecker is not { } checker || FitBody is null || FitPose is null)
+            return;
+        if (_library.PartsOf(part.Mod).FirstOrDefault(p => p.Key == part) is not { } lib || lib.Mod.Facts?.Folder is not { Length: > 0 } folder)
+            return;
+        IReadOnlyDictionary<string, System.Numerics.Matrix4x4>? pose = null;
+        try
+        {
+            pose = FitPose();
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"reading the pose failed: {ex.Message}");
+        }
+
+        _posed?.Stop.Cancel();
+        var options = _wardrobe.CurrentOptions(part.Mod);
+        var job = new PosedJob { Key = part, Stamp = FitStamp(checker, lib.Mod.Facts?.Stamp ?? string.Empty, options) };
+        if (pose is not { Count: > 0 })
+        {
+            job.Report = FitReport.Refused("Your pose could not be read. Stand where the game draws you and try again.");
+        }
+        else
+        {
+            var ask = FitAskOf(part, folder, options);
+            ask = new FitAsk
+            {
+                ModFolder = ask.ModFolder, Socket = ask.Socket, Race = ask.Race, Options = ask.Options, Body = ask.Body, Pose = pose,
+            };
+            job.Task = Task.Run(() => checker.Check(ask, job.Stop.Token), job.Stop.Token);
+        }
+
+        _posed = job;
+        _version++;
+    }
+
+    /// <summary> Forgets the check in a pose. </summary>
+    public void DropFitInPose(PartKey part)
+    {
+        if (_posed is { } job && job.Key == part)
+        {
+            job.Stop.Cancel();
+            _posed = null;
+            _version++;
+        }
+    }
+
+    private PosedJob? PosedOf(PartKey part, string stamp)
+    {
+        if (_posed is not { } job || job.Key != part)
+            return null;
+        if (job.Stamp != stamp)
+        {
+            DropFitInPose(part);
+            return null;
+        }
+
+        if (job.Report is null && job.Task is { IsCompleted: true } task)
+        {
+            job.Report = task.IsCompletedSuccessfully ? task.Result : FitReport.Refused("The check failed.");
+            if (job.Report.Detail.Length > 0)
+                _log?.Invoke($"fit check in a pose of {job.Key}: {job.Report.Problem} {job.Report.Detail}");
+            _version++;
+        }
+
+        return job;
+    }
+
     private void StopFit()
     {
+        _posed?.Stop.Cancel();
+        _posed = null;
         _blender = null;
         _fitChange?.Stop.Cancel();
         _fitChange = null;

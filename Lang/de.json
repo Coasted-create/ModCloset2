@@ -829,5 +829,12 @@
   "The files for Blender could not be written.": "Die Dateien für Blender konnten nicht geschrieben werden.",
   "Only new faces came back from Blender; they cannot be brought back yet.": "Aus Blender kamen nur neue Flächen zurück; die können noch nicht übernommen werden.",
   "Nothing changed in Blender.": "In Blender wurde nichts geändert.",
-  "What came back from Blender cannot be read.": "Was aus Blender zurückkam, kann nicht gelesen werden."
+  "What came back from Blender cannot be read.": "Was aus Blender zurückkam, kann nicht gelesen werden.",
+  "Check in your pose": "In deiner Pose prüfen",
+  "Checking it in your pose…": "Wird in deiner Pose geprüft …",
+  "In your pose: no clipping or gaps found.": "In deiner Pose: kein Durchstechen und keine Lücken gefunden.",
+  "In your pose:": "In deiner Pose:",
+  "Check again in your pose": "Erneut in deiner Pose prüfen",
+  "Done": "Fertig",
+  "Your pose could not be read. Stand where the game draws you and try again.": "Deine Pose konnte nicht gelesen werden. Stell dich dorthin, wo das Spiel dich zeigt, und versuche es erneut."
 }
