@@ -440,6 +440,7 @@ public sealed partial class WindowFace
             y = FitChangeBlock(x, y + P(8), w, part, report, fit, draw);
             y = FitPoseBlock(x, y, w, part, fit, draw);
             y = FitPosesBlock(x, y, w, part, fit, draw);
+            y = Fit3DBlock(x, y, w, part, fit, draw);
             y = FitHistoryBlock(x, y, w, fit, draw);
             y = FitStrictnessRow(x, y + P(4), w, fit, draw);
             y = FitManyBlock(x, y + P(4), w, draw);
@@ -509,6 +510,8 @@ public sealed partial class WindowFace
                 tools.Add(("fit-pose", Loc.T("Check in your pose"), ButtonKind.Outline, true));
             if (fit.InPoses is null && !fit.PosesChecking)
                 tools.Add(("fit-poses", Loc.T("Check sitting, running, arms up"), ButtonKind.Outline, true));
+            if (fit.Preview is null)
+                tools.Add(("fit-3d", Loc.T("Show it in 3D"), ButtonKind.Outline, true));
             if (fit.Blender is null)
                 tools.Add(("fit-blender", Loc.T("Open in Blender"), ButtonKind.Outline, true));
             var tool = Buttons(ref y, tools);
@@ -519,6 +522,7 @@ public sealed partial class WindowFace
                 case "fit-pose":    _s.CheckFitInPose(part); break;
                 case "fit-poses":   _s.CheckFitInStandardPoses(part); break;
                 case "fit-blender": _s.OpenInBlender(part); break;
+                case "fit-3d":      _s.ShowFitIn3D(part, 0); break;
             }
 
             if (report.Sources.Count > 0)
@@ -731,6 +735,52 @@ public sealed partial class WindowFace
     }
 
     /// <summary> The checks in the standard poses: a line per pose (with its worst places), and a button to close them. </summary>
+    /// <summary>
+    /// The 3D view: the piece on your body, coloured where your body shows through (yellow to red) and where it stands
+    /// far off (blue), with buttons to turn it round.
+    /// </summary>
+    private float Fit3DBlock(float x, float y, float w, PartKey part, FitView fit, bool draw)
+    {
+        if (fit.Preview is not { } file)
+            return y;
+        var ph  = MathF.Min(w * 1.25f, P(420));
+        var pw  = ph * 0.8f;
+        var pic = new Rect(x + (w - pw) / 2, y, pw, ph);
+        if (draw)
+            Painter.Tile(_c, pic, file.Length > 0 ? file : null, Icons.Bodies, "fit-3d", P(10), Corners.All, P(32), 1.4f, Colr.Hex(0xF4ECF2, 0.45f));
+        y += ph + P(6);
+
+        var lh   = _c.LineHeight(Theme.Small);
+        var note = fit.PreviewFailed ? Loc.T("The 3D view could not be drawn.")
+            : fit.PreviewDrawing ? Loc.T("Drawing…")
+            : Loc.T("Yellow to red: your body shows through. Blue: it stands far off your body.");
+        foreach (var line in Painter.Wrap(_c, note, w, Theme.Small))
+        {
+            if (draw)
+                Painter.TextIn(_c, new Rect(x, y, w, lh), line, Theme.Small, Theme.Muted);
+            y += lh + P(2);
+        }
+
+        var buttons = new[] { ("fit-3d-left", Loc.T("Turn left")), ("fit-3d-right", Loc.T("Turn right")), ("fit-3d-done", Loc.T("Done")) };
+        var bx      = x;
+        foreach (var (id, label) in buttons)
+        {
+            var bw  = Painter.ButtonWidth(_c, label, Theme.Body, P(12));
+            var box = new Rect(bx, y + P(4), bw, P(30));
+            Stats.Places[id] = box;
+            if (draw && Painter.Button(_ui, id, box, label, id == "fit-3d-done" ? ButtonKind.Quiet : ButtonKind.Outline).Clicked)
+                switch (id)
+                {
+                    case "fit-3d-left":  _s.ShowFitIn3D(part, fit.PreviewYaw - 45); break;
+                    case "fit-3d-right": _s.ShowFitIn3D(part, fit.PreviewYaw + 45); break;
+                    default:             _s.DropFitIn3D(part); break;
+                }
+            bx += bw + P(6);
+        }
+
+        return y + P(42);
+    }
+
     private float FitPosesBlock(float x, float y, float w, PartKey part, FitView fit, bool draw)
     {
         if (fit.InPoses is null && !fit.PosesChecking)

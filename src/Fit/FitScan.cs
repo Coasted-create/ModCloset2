@@ -91,8 +91,21 @@ public static class FitScan
 
     private static void ShowsThrough(TriangleTree cloth, FitMesh body, FitTuning t, List<(FitProblemKind, BodyRegions, float, Vector3)> found, CancellationToken stop)
     {
+        var depth = ShowThroughDepths(cloth, body, t, stop);
+        for (var i = 0; i < depth.Length; ++i)
+            if (depth[i] > t.ShowThrough)
+                found.Add((FitProblemKind.BodyShowsThrough, body.Regions[i], depth[i], body.Positions[i]));
+    }
+
+    /// <summary>
+    /// How far each point of the body stands out of the cloth (metres, 0 where it does not or is away from it, or beside
+    /// the cloth's open edge: a hem, a tucked-in end).
+    /// </summary>
+    public static float[] ShowThroughDepths(TriangleTree cloth, FitMesh body, FitTuning t, CancellationToken stop)
+    {
+        var depth = new float[body.Positions.Length];
         if (cloth.Count == 0)
-            return;
+            return depth;
         var edge = new PointGrid(OpenEdges(cloth.Mesh).SelectMany(e => new[] { e.A, e.B }).Distinct().Select(v => cloth.Mesh.Positions[v]), t.HemZone);
         for (var i = 0; i < body.Positions.Length; ++i)
         {
@@ -101,14 +114,15 @@ public static class FitScan
             var p = body.Positions[i];
             if (cloth.Nearest(p, t.ShowThroughReach) is not { } near)
                 continue;
-            // near the piece's open edge (a hem, a tucked-in end) the body is beside it, not through it
             if (edge.Within(near.Point, t.HemZone))
                 continue;
             var n = cloth.SmoothNormal(near.Triangle, near.Point);
             var s = Vector3.Dot(p - near.Point, n);
-            if (s > t.ShowThrough)
-                found.Add((FitProblemKind.BodyShowsThrough, body.Regions[i], s, p));
+            if (s > 0)
+                depth[i] = s;
         }
+
+        return depth;
     }
 
     private static void Gaps(TriangleTree piece, TriangleTree others, FitMesh body, FitTuning t, List<(FitProblemKind, BodyRegions, float, Vector3)> found, CancellationToken stop)

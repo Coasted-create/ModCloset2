@@ -197,6 +197,30 @@ public sealed class FitChecker : IFitChecker
         };
     }
 
+    // ======== the 3D view ========
+
+    public byte[]? Preview(FitAsk ask, float yawDegrees, int width, int height, CancellationToken stop)
+    {
+        try
+        {
+            var (loaded, _) = Load(ask, stop);
+            if (loaded is null)
+                return null;
+            using var l = loaded;
+            List<ModelData> Posed(IEnumerable<ModelData> list)
+                => l.Pose is { } pose ? list.Select(m => Posing.Apply(m, pose)).ToList() : list.ToList();
+            var piece = FitMesh.From(Posed(new[] { l.Model }), l.Race);
+            var body  = FitMesh.From(Posed(l.Own.Concat(l.Others)), l.Race);
+            stop.ThrowIfCancellationRequested();
+            var rgba = HeatView.Render(piece, body, yawDegrees, width, height, l.Tuning);
+            return ModCloset2.Photo.PngWriter.Encode(rgba, width, height);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     // ======== changes (plan phases 2 and 3) ========
 
     public FitChange Change(FitAsk ask, FitChangeKind kind, FitBodySource? from, CancellationToken stop)

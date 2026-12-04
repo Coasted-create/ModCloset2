@@ -132,6 +132,8 @@ public sealed class Plugin : IDalamudPlugin
             Session.FitPose       = () => objects.LocalPlayer is { } me ? PoseReader.Read(me.Address) : null;
             Session.FitSkeleton   = () => objects.LocalPlayer is { } me ? PoseReader.ReadSkeleton(me.Address) : null;
             Session.BlenderRoot   = Path.Combine(configDir, "blender");
+            Session.PreviewRoot   = Path.Combine(configDir, "fitview");
+            Session.ClearPreviews();
             Session.LaunchBlender = script => BlenderLauncher.Launch(Config.BlenderPath, script);
             Session.FitBodyMods  = () =>
             {

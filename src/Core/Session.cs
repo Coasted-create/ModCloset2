@@ -504,6 +504,10 @@ public interface IClosetSession
     void CheckFitInStandardPoses(PartKey part) { }
     void DropFitInStandardPoses(PartKey part) { }
 
+    /// <summary> Draws the piece on your body in 3D, turned <paramref name="yawDegrees"/>, coloured by clipping (<see cref="FitView.Preview"/>). </summary>
+    void ShowFitIn3D(PartKey part, float yawDegrees) { }
+    void DropFitIn3D(PartKey part) { }
+
     /// <summary> Sets how strict the fit check is for the body you wear (-1 relaxed, 0 normal, 1 strict). </summary>
     void SetFitStrictness(int strictness) { }
 

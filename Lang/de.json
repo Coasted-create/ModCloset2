@@ -881,5 +881,11 @@
   "Arms up": "Arme hoch",
   "Bending forward": "Vorgebeugt",
   "{0}: no clipping or gaps found.": "{0}: kein Durchstechen und keine Lücken gefunden.",
-  "{0} new faces made in Blender came in; their new points take the colours and weights of the points next to them.": "{0} neue Flächen aus Blender wurden übernommen; ihre neuen Punkte übernehmen Farben und Gewichte der Punkte daneben."
+  "{0} new faces made in Blender came in; their new points take the colours and weights of the points next to them.": "{0} neue Flächen aus Blender wurden übernommen; ihre neuen Punkte übernehmen Farben und Gewichte der Punkte daneben.",
+  "Show it in 3D": "In 3D zeigen",
+  "The 3D view could not be drawn.": "Die 3D-Ansicht konnte nicht gezeichnet werden.",
+  "Drawing…": "Wird gezeichnet …",
+  "Yellow to red: your body shows through. Blue: it stands far off your body.": "Gelb bis Rot: dein Körper sticht durch. Blau: es steht weit vom Körper ab.",
+  "Turn left": "Nach links drehen",
+  "Turn right": "Nach rechts drehen"
 }

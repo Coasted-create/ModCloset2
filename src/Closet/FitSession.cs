@@ -42,6 +42,7 @@ public sealed partial class ClosetSession
         var blender = BlenderOf(part, stamp);
         var posed   = PosedOf(part, stamp);
         var poses   = PosesOf(part, stamp);
+        var view3d  = PreviewOf(part, stamp);
         if (_fits.TryGetValue(part, out var known) && known.Stamp == stamp)
         {
             PortWanted(part, known.Report);
@@ -50,6 +51,8 @@ public sealed partial class ClosetSession
                 Change     = change, Blender = blender, InPose = posed?.Report, PoseChecking = posed is { Report: null },
                 Strictness = Strictness(), History = HistoryOf(part),
                 InPoses    = poses?.Results?.Select(r => new FitPoseResult(r.Name, r.Report)).ToList(), PosesChecking = poses is { Results: null },
+                Preview    = view3d is null ? null : view3d.File ?? string.Empty, PreviewYaw = view3d?.Yaw ?? 0,
+                PreviewDrawing = view3d is { Task: not null }, PreviewFailed = view3d is { Failed: true },
             };
         }
         if (_fitRunning is { } run && run.Key == part && run.Stamp == stamp)
@@ -637,8 +640,130 @@ public sealed partial class ClosetSession
         }).ToList();
     }
 
+    // ======== the 3D view ========
+
+    /// <summary> Where the pictures of the 3D view are kept (emptied at start). </summary>
+    public string PreviewRoot { get; set; } = string.Empty;
+
+    private sealed class PreviewJob
+    {
+        public PartKey Key;
+        public string Stamp = string.Empty;
+        public float Yaw;
+        public Task<byte[]?>? Task;
+        public CancellationTokenSource Stop = new();
+        public string? File;
+        public bool Failed;
+    }
+
+    private PreviewJob? _preview;
+
+    public void ShowFitIn3D(PartKey part, float yawDegrees)
+    {
+        if (FitChecker is not { } checker || FitBody is null || PreviewRoot.Length == 0)
+            return;
+        if (_library.PartsOf(part.Mod).FirstOrDefault(p => p.Key == part) is not { } lib || lib.Mod.Facts?.Folder is not { Length: > 0 } folder)
+            return;
+        yawDegrees = ((yawDegrees % 360) + 360) % 360;
+        var options = _wardrobe.CurrentOptions(part.Mod);
+        var ask     = FitAskOf(part, folder, options);
+        var job     = new PreviewJob { Key = part, Stamp = FitStamp(checker, lib.Mod.Facts?.Stamp ?? string.Empty, options), Yaw = yawDegrees };
+        // the picture shown so far stays until the turned one is drawn
+        if (_preview is { } old)
+        {
+            old.Stop.Cancel();
+            if (old.Key == part)
+                job.File = old.File;
+        }
+
+        job.Task = Task.Run(() => checker.Preview(ask, yawDegrees, 480, 600, job.Stop.Token), job.Stop.Token);
+        _preview = job;
+        _version++;
+    }
+
+    public void DropFitIn3D(PartKey part)
+    {
+        if (_preview is { } job && job.Key == part)
+        {
+            job.Stop.Cancel();
+            _preview = null;
+            _version++;
+        }
+    }
+
+    private PreviewJob? PreviewOf(PartKey part, string stamp)
+    {
+        if (_preview is not { } job || job.Key != part)
+            return null;
+        if (job.Stamp != stamp)
+        {
+            DropFitIn3D(part);
+            return null;
+        }
+
+        if (job.Task is { IsCompleted: true } task)
+        {
+            job.Task = null;
+            if (task.IsCompletedSuccessfully && task.Result is { } png)
+            {
+                try
+                {
+                    Directory.CreateDirectory(PreviewRoot);
+                    // a new name each time: the picture cache goes by path
+                    var file = Path.Combine(PreviewRoot, $"{Guid.NewGuid():N}.png");
+                    File.WriteAllBytes(file, png);
+                    if (job.File is { } before)
+                        TryDelete(before);
+                    job.File = file;
+                }
+                catch (Exception ex)
+                {
+                    _log?.Invoke($"writing the 3D view failed: {ex.Message}");
+                    job.Failed = true;
+                }
+            }
+            else
+            {
+                job.Failed = true;
+            }
+
+            _version++;
+        }
+
+        return job;
+    }
+
+    private static void TryDelete(string file)
+    {
+        try
+        {
+            File.Delete(file);
+        }
+        catch (Exception)
+        {
+            // still drawn this frame: cleared at the next start
+        }
+    }
+
+    /// <summary> Throws away the pictures of earlier 3D views. </summary>
+    public void ClearPreviews()
+    {
+        try
+        {
+            if (Directory.Exists(PreviewRoot))
+                foreach (var f in Directory.EnumerateFiles(PreviewRoot, "*.png"))
+                    File.Delete(f);
+        }
+        catch (Exception)
+        {
+            // in use or gone: left for next time
+        }
+    }
+
     private void StopFit()
     {
+        _preview?.Stop.Cancel();
+        _preview = null;
         _poses?.Stop.Cancel();
         _poses = null;
         _posed?.Stop.Cancel();

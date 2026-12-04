@@ -196,6 +196,13 @@ public interface IFitChecker
     /// <summary> The piece as it came back from Blender into the work folder, checked on the body you wear. Never throws. </summary>
     FitChange FromBlender(FitAsk ask, string folder, CancellationToken stop)
         => FitChange.Refused("This change is not available.");
+
+    /// <summary>
+    /// A PNG picture of the piece on the body you wear (in <see cref="FitAsk.Pose"/> if set), turned
+    /// <paramref name="yawDegrees"/> about the up axis, coloured by clipping. Null when it cannot be drawn. Never throws.
+    /// </summary>
+    byte[]? Preview(FitAsk ask, float yawDegrees, int width, int height, CancellationToken stop)
+        => null;
 }
 
 /// <summary> Where the fit check of a piece stands. </summary>
@@ -223,6 +230,15 @@ public readonly record struct FitView(FitState State, FitReport? Report)
     /// <summary> The checks in the standard poses (null: not asked, or still checking: see <see cref="PosesChecking"/>). </summary>
     public IReadOnlyList<FitPoseResult>? InPoses { get; init; }
     public bool PosesChecking { get; init; }
+
+    /// <summary> The 3D view of the piece on your body: a PNG file, or "" before the first picture; null when not asked. </summary>
+    public string? Preview { get; init; }
+    /// <summary> A (new or turned) picture of the 3D view is being drawn. </summary>
+    public bool PreviewDrawing { get; init; }
+    /// <summary> The last picture of the 3D view could not be drawn. </summary>
+    public bool PreviewFailed { get; init; }
+    /// <summary> How far the 3D view is turned (degrees about the up axis). </summary>
+    public float PreviewYaw { get; init; }
 
     /// <summary> Copies of the piece saved with a changed fit, newest first. </summary>
     public IReadOnlyList<FitHistoryEntry> History { get; init; } = Array.Empty<FitHistoryEntry>();
