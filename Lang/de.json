@@ -873,5 +873,12 @@
   "Saved as a new mod; it fits now.": "Als neue Mod gespeichert; es passt jetzt.",
   "Saved as a new mod; {0} places left to fix by hand.": "Als neue Mod gespeichert; {0} Stellen bleiben zum Nacharbeiten von Hand.",
   "Put it on when it shows in the closet.": "Zieh es an, sobald es im Schrank erscheint.",
-  "Nothing to change here.": "Hier gibt es nichts zu ändern."
+  "Nothing to change here.": "Hier gibt es nichts zu ändern.",
+  "Check sitting, running, arms up": "Sitzend, laufend, Arme hoch prüfen",
+  "Checking it sitting, running, with arms up and bending forward…": "Wird sitzend, laufend, mit erhobenen Armen und vorgebeugt geprüft …",
+  "Sitting": "Sitzend",
+  "Running": "Laufend",
+  "Arms up": "Arme hoch",
+  "Bending forward": "Vorgebeugt",
+  "{0}: no clipping or gaps found.": "{0}: kein Durchstechen und keine Lücken gefunden."
 }

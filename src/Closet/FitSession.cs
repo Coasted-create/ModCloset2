@@ -41,6 +41,7 @@ public sealed partial class ClosetSession
         var change  = FitChangeOf(part, stamp);
         var blender = BlenderOf(part, stamp);
         var posed   = PosedOf(part, stamp);
+        var poses   = PosesOf(part, stamp);
         if (_fits.TryGetValue(part, out var known) && known.Stamp == stamp)
         {
             PortWanted(part, known.Report);
@@ -48,6 +49,7 @@ public sealed partial class ClosetSession
             {
                 Change     = change, Blender = blender, InPose = posed?.Report, PoseChecking = posed is { Report: null },
                 Strictness = Strictness(), History = HistoryOf(part),
+                InPoses    = poses?.Results?.Select(r => new FitPoseResult(r.Name, r.Report)).ToList(), PosesChecking = poses is { Results: null },
             };
         }
         if (_fitRunning is { } run && run.Key == part && run.Stamp == stamp)
@@ -433,16 +435,108 @@ public sealed partial class ClosetSession
         }
         else
         {
-            var ask = FitAskOf(part, folder, options);
-            ask = new FitAsk
-            {
-                ModFolder = ask.ModFolder, Socket = ask.Socket, Race = ask.Race, Options = ask.Options, Body = ask.Body, Pose = pose,
-            };
+            var ask = WithPose(FitAskOf(part, folder, options), pose);
             job.Task = Task.Run(() => checker.Check(ask, job.Stop.Token), job.Stop.Token);
         }
 
         _posed = job;
         _version++;
+    }
+
+    private static FitAsk WithPose(FitAsk ask, IReadOnlyDictionary<string, System.Numerics.Matrix4x4> pose)
+        => new()
+        {
+            ModFolder = ask.ModFolder, Socket = ask.Socket, Race = ask.Race, Options = ask.Options, Body = ask.Body, Pose = pose,
+            Strictness = ask.Strictness,
+        };
+
+    // ======== in the standard poses ========
+
+    /// <summary> The player's skeleton as made, for the standard poses. Framework thread; null when unknown. </summary>
+    public Func<ModCloset2.Fit.StandardPoses.Skeleton?>? FitSkeleton { get; set; }
+
+    private sealed class PosesJob
+    {
+        public PartKey Key;
+        public string Stamp = string.Empty;
+        public Task<List<(string, FitReport)>>? Task;
+        public CancellationTokenSource Stop = new();
+        public List<(string Name, FitReport Report)>? Results;
+    }
+
+    private PosesJob? _poses;
+
+    /// <summary> Checks the piece sitting, running, with arms up and bending forward (shown in <see cref="FitView.InPoses"/>). </summary>
+    public void CheckFitInStandardPoses(PartKey part)
+    {
+        if (FitChecker is not { } checker || FitBody is null || FitSkeleton is null)
+            return;
+        if (_library.PartsOf(part.Mod).FirstOrDefault(p => p.Key == part) is not { } lib || lib.Mod.Facts?.Folder is not { Length: > 0 } folder)
+            return;
+        ModCloset2.Fit.StandardPoses.Skeleton? skeleton = null;
+        try
+        {
+            skeleton = FitSkeleton();
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"reading the skeleton failed: {ex.Message}");
+        }
+
+        _poses?.Stop.Cancel();
+        var options = _wardrobe.CurrentOptions(part.Mod);
+        var job = new PosesJob { Key = part, Stamp = FitStamp(checker, lib.Mod.Facts?.Stamp ?? string.Empty, options) };
+        if (skeleton is null)
+        {
+            job.Results = new List<(string, FitReport)> { (string.Empty, FitReport.Refused("Your pose could not be read. Stand where the game draws you and try again.")) };
+        }
+        else
+        {
+            var ask = FitAskOf(part, folder, options);
+            job.Task = Task.Run(() =>
+            {
+                var list = new List<(string, FitReport)>();
+                foreach (var (name, turns) in ModCloset2.Fit.StandardPoses.All)
+                {
+                    job.Stop.Token.ThrowIfCancellationRequested();
+                    list.Add((name, checker.Check(WithPose(ask, ModCloset2.Fit.StandardPoses.Make(skeleton, turns)), job.Stop.Token)));
+                }
+
+                return list;
+            }, job.Stop.Token);
+        }
+
+        _poses = job;
+        _version++;
+    }
+
+    public void DropFitInStandardPoses(PartKey part)
+    {
+        if (_poses is { } job && job.Key == part)
+        {
+            job.Stop.Cancel();
+            _poses = null;
+            _version++;
+        }
+    }
+
+    private PosesJob? PosesOf(PartKey part, string stamp)
+    {
+        if (_poses is not { } job || job.Key != part)
+            return null;
+        if (job.Stamp != stamp)
+        {
+            DropFitInStandardPoses(part);
+            return null;
+        }
+
+        if (job.Results is null && job.Task is { IsCompleted: true } task)
+        {
+            job.Results = task.IsCompletedSuccessfully ? task.Result : new List<(string, FitReport)> { (string.Empty, FitReport.Refused("The check failed.")) };
+            _version++;
+        }
+
+        return job;
     }
 
     /// <summary> Forgets the check in a pose. </summary>
@@ -545,6 +639,8 @@ public sealed partial class ClosetSession
 
     private void StopFit()
     {
+        _poses?.Stop.Cancel();
+        _poses = null;
         _posed?.Stop.Cancel();
         _posed = null;
         _blender = null;

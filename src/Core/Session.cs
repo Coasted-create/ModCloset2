@@ -500,6 +500,10 @@ public interface IClosetSession
     /// <summary> Forgets the check in a pose. </summary>
     void DropFitInPose(PartKey part) { }
 
+    /// <summary> Checks the piece sitting, running, with arms up and bending forward (shown in <see cref="FitView.InPoses"/>). </summary>
+    void CheckFitInStandardPoses(PartKey part) { }
+    void DropFitInStandardPoses(PartKey part) { }
+
     /// <summary> Sets how strict the fit check is for the body you wear (-1 relaxed, 0 normal, 1 strict). </summary>
     void SetFitStrictness(int strictness) { }
 

@@ -220,6 +220,10 @@ public readonly record struct FitView(FitState State, FitReport? Report)
     /// <summary> How strict the check is for the body you wear: -1 relaxed, 0 normal, 1 strict. </summary>
     public int Strictness { get; init; }
 
+    /// <summary> The checks in the standard poses (null: not asked, or still checking: see <see cref="PosesChecking"/>). </summary>
+    public IReadOnlyList<FitPoseResult>? InPoses { get; init; }
+    public bool PosesChecking { get; init; }
+
     /// <summary> Copies of the piece saved with a changed fit, newest first. </summary>
     public IReadOnlyList<FitHistoryEntry> History { get; init; } = Array.Empty<FitHistoryEntry>();
 
@@ -257,3 +261,6 @@ public sealed record FitLookView(bool Done, bool PortOnly, int At, int Of, IRead
 
 /// <summary> What was done to one piece; <paramref name="HandWork"/>: it still needs fixing by hand. </summary>
 public sealed record FitLookLine(string Piece, string Text, bool HandWork);
+
+/// <summary> The check in one standard pose ("Sitting", English: translated when shown; "" when the pose could not be made). </summary>
+public sealed record FitPoseResult(string Pose, FitReport Report);

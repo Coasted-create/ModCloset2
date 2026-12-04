@@ -439,6 +439,7 @@ public sealed partial class WindowFace
 
             y = FitChangeBlock(x, y + P(8), w, part, report, fit, draw);
             y = FitPoseBlock(x, y, w, part, fit, draw);
+            y = FitPosesBlock(x, y, w, part, fit, draw);
             y = FitHistoryBlock(x, y, w, fit, draw);
             y = FitStrictnessRow(x, y + P(4), w, fit, draw);
             y = FitManyBlock(x, y + P(4), w, draw);
@@ -506,6 +507,8 @@ public sealed partial class WindowFace
                 tools.Add(("fit-fill", Loc.T("Fill holes"), ButtonKind.Outline, true));
             if (fit.InPose is null && !fit.PoseChecking)
                 tools.Add(("fit-pose", Loc.T("Check in your pose"), ButtonKind.Outline, true));
+            if (fit.InPoses is null && !fit.PosesChecking)
+                tools.Add(("fit-poses", Loc.T("Check sitting, running, arms up"), ButtonKind.Outline, true));
             if (fit.Blender is null)
                 tools.Add(("fit-blender", Loc.T("Open in Blender"), ButtonKind.Outline, true));
             var tool = Buttons(ref y, tools);
@@ -514,6 +517,7 @@ public sealed partial class WindowFace
                 case "fit-fix":     _s.FixFit(part); break;
                 case "fit-fill":    _s.FillFitHoles(part); break;
                 case "fit-pose":    _s.CheckFitInPose(part); break;
+                case "fit-poses":   _s.CheckFitInStandardPoses(part); break;
                 case "fit-blender": _s.OpenInBlender(part); break;
             }
 
@@ -724,6 +728,53 @@ public sealed partial class WindowFace
         }
 
         return y + P(4);
+    }
+
+    /// <summary> The checks in the standard poses: a line per pose (with its worst places), and a button to close them. </summary>
+    private float FitPosesBlock(float x, float y, float w, PartKey part, FitView fit, bool draw)
+    {
+        if (fit.InPoses is null && !fit.PosesChecking)
+            return y;
+        var lh    = _c.LineHeight(Theme.Caption);
+        var lines = new List<(string Text, bool Strong)>();
+        if (fit.InPoses is not { } results)
+            lines.Add((Loc.T("Checking it sitting, running, with arms up and bending forward…"), false));
+        else
+            foreach (var (pose, r) in results.Select(x => (x.Pose, x.Report)))
+            {
+                var name = pose switch
+                {
+                    "Sitting"         => Loc.T("Sitting"),
+                    "Running"         => Loc.T("Running"),
+                    "Arms up"         => Loc.T("Arms up"),
+                    "Bending forward" => Loc.T("Bending forward"),
+                    _                 => string.Empty,
+                };
+                if (!r.Checked)
+                    lines.Add((name.Length > 0 ? Loc.F("{0}: {1}", name, Loc.T(r.Problem)) : Loc.T(r.Problem), true));
+                else if (r.Problems.Count == 0)
+                    lines.Add((Loc.F("{0}: no clipping or gaps found.", name), false));
+                else
+                    lines.Add((Loc.F("{0}: {1}", name, string.Join("; ", r.Problems.Take(3).Select(FitLine))), true));
+            }
+
+        foreach (var (text, strong) in lines)
+            foreach (var line in Painter.Wrap(_c, text, w, Theme.Caption))
+            {
+                if (draw)
+                    Painter.TextIn(_c, new Rect(x, y, w, lh), line, Theme.Caption, strong ? Theme.Text : Theme.Muted);
+                y += lh + P(2);
+            }
+
+        if (fit.InPoses is null)
+            return y;
+        var close = Loc.T("Done");
+        var cw    = Painter.ButtonWidth(_c, close, Theme.Body, P(12));
+        var cbox  = new Rect(x, y + P(4), cw, P(30));
+        Stats.Places["fit-poses-done"] = cbox;
+        if (draw && Painter.Button(_ui, "fit-poses-done", cbox, close, ButtonKind.Quiet).Clicked)
+            _s.DropFitInStandardPoses(part);
+        return y + P(42);
     }
 
     /// <summary> The check in the pose you stood in when you asked: its lines, and a button to forget it or check again. </summary>

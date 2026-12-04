@@ -117,3 +117,87 @@ public static class Posing
         return copy;
     }
 }
+
+/// <summary>
+/// Poses every character can be checked in without standing in them (the fit check's standard poses): a few bones of the
+/// skeleton as made turned in model space (Y up, the character facing +Z, its left at +X) about where they start.
+/// </summary>
+public static class StandardPoses
+{
+    /// <summary> A skeleton as made: bone names, parents, and each bone relative to its parent. </summary>
+    public sealed record Skeleton(IReadOnlyList<string> Names, IReadOnlyList<int> Parents, IReadOnlyList<Posing.Qs> Reference);
+
+    /// <summary> The poses: a name (English, translated later) and the turns (bone, axis, degrees), parents before children. </summary>
+    public static readonly (string Name, (string Bone, Vector3 Axis, float Degrees)[] Turns)[] All =
+    {
+        ("Sitting", new[]
+        {
+            ("j_asi_a_l", Vector3.UnitX, -85f), ("j_asi_a_r", Vector3.UnitX, -85f),
+            ("j_asi_c_l", Vector3.UnitX, 85f), ("j_asi_c_r", Vector3.UnitX, 85f),
+        }),
+        ("Running", new[]
+        {
+            ("j_asi_a_l", Vector3.UnitX, -45f), ("j_asi_a_r", Vector3.UnitX, 30f),
+            ("j_asi_c_l", Vector3.UnitX, 40f), ("j_asi_c_r", Vector3.UnitX, 60f),
+            ("j_ude_a_l", Vector3.UnitX, 35f), ("j_ude_a_r", Vector3.UnitX, -35f),
+        }),
+        ("Arms up", new[]
+        {
+            ("j_ude_a_l", Vector3.UnitZ, 100f), ("j_ude_a_r", Vector3.UnitZ, -100f),
+        }),
+        ("Bending forward", new[]
+        {
+            ("j_sebo_a", Vector3.UnitX, 35f), ("j_sebo_b", Vector3.UnitX, 20f),
+        }),
+    };
+
+    /// <summary> The skin matrices of a standard pose for a skeleton (bones it does not have are left as made). </summary>
+    public static Dictionary<string, Matrix4x4> Make(Skeleton s, (string Bone, Vector3 Axis, float Degrees)[] turns)
+    {
+        var count = Math.Min(Math.Min(s.Names.Count, s.Parents.Count), s.Reference.Count);
+        var bind  = new Matrix4x4[count];
+        var done  = new bool[count];
+
+        Matrix4x4 Bind(int b, int depth)
+        {
+            if (done[b])
+                return bind[b];
+            var p = s.Parents[b];
+            bind[b] = p >= 0 && p < count && p != b && depth < 256 ? s.Reference[b].Matrix * Bind(p, depth + 1) : s.Reference[b].Matrix;
+            done[b] = true;
+            return bind[b];
+        }
+
+        for (var b = 0; b < count; ++b)
+            Bind(b, 0);
+        var posed = (Matrix4x4[])bind.Clone();
+        var index = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var b = 0; b < count; ++b)
+            index.TryAdd(s.Names[b], b);
+
+        bool Below(int child, int bone)
+        {
+            for (var (c, depth) = (child, 0); c >= 0 && c < count && depth < 256; c = s.Parents[c], ++depth)
+                if (c == bone)
+                    return true;
+            return false;
+        }
+
+        foreach (var (bone, axis, degrees) in turns)
+        {
+            if (!index.TryGetValue(bone, out var b))
+                continue;
+            var pivot = posed[b].Translation;
+            var turn  = Matrix4x4.CreateTranslation(-pivot) * Matrix4x4.CreateFromAxisAngle(axis, degrees * MathF.PI / 180) * Matrix4x4.CreateTranslation(pivot);
+            for (var d = 0; d < count; ++d)
+                if (Below(d, b))
+                    posed[d] *= turn;
+        }
+
+        var skins = new Dictionary<string, Matrix4x4>(StringComparer.Ordinal);
+        for (var b = 0; b < count; ++b)
+            if (s.Names[b].Length > 0 && !skins.ContainsKey(s.Names[b]) && Matrix4x4.Invert(bind[b], out var inverse))
+                skins[s.Names[b]] = inverse * posed[b];
+        return skins;
+    }
+}
