@@ -16,6 +16,12 @@ public enum FitProblemKind : byte
 
     /// <summary> The piece's edge stands off your body where it meets another slot (neck, wrists, waist, ankles). </summary>
     SeamGap,
+
+    /// <summary>
+    /// Your body pokes through cloth that hangs from the game's physics bones (a skirt, a coat tail): as you move, the
+    /// game's physics usually pushes it off, so this is a warning, not a fault.
+    /// </summary>
+    LooseShowsThrough,
 }
 
 /// <summary> One problem in one region of the body. </summary>

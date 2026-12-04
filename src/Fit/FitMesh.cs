@@ -28,6 +28,22 @@ public sealed class FitMesh
     /// <summary> Per corner: every triangle it is part of is skin. </summary>
     public bool[] SkinCorner { get; private init; } = Array.Empty<bool>();
 
+    /// <summary>
+    /// Per corner: it hangs mostly from the game's physics bones (a skirt's, a coat tail's, a ribbon's), so the game moves it
+    /// with physics and pushes it off the body as you move.
+    /// </summary>
+    public bool[] Loose { get; private init; } = Array.Empty<bool>();
+
+    /// <summary> Whether a bone is one the game moves with physics: skirt bones and the extra bones clothing hangs from. </summary>
+    public static bool IsPhysicsBone(string bone)
+        => bone.StartsWith("j_sk_", StringComparison.Ordinal)
+        || bone.StartsWith("j_ex_", StringComparison.Ordinal) && !bone.StartsWith("j_ex_h", StringComparison.Ordinal) && !bone.StartsWith("j_ex_met", StringComparison.Ordinal);
+
+    /// <summary> Whether a triangle hangs from physics bones (most of its corners do). </summary>
+    public bool LooseTriangle(int t)
+        => Loose.Length == Positions.Length
+        && (Loose[Triangles[t * 3]] ? 1 : 0) + (Loose[Triangles[t * 3 + 1]] ? 1 : 0) + (Loose[Triangles[t * 3 + 2]] ? 1 : 0) >= 2;
+
     /// <summary> Per corner: the region of the body it is on. </summary>
     public BodyRegions[] Regions { get; private init; } = Array.Empty<BodyRegions>();
 
@@ -48,6 +64,7 @@ public sealed class FitMesh
         var positions = new List<Vector3>();
         var origins   = new List<(int, int)>();
         var bones     = new List<string>();
+        var loose     = new List<bool>();
         var tris      = new List<int>();
         var skinTris  = new List<bool>();
         var meshNo    = 0;
@@ -72,6 +89,7 @@ public sealed class FitMesh
                         positions.Add(p);
                         origins.Add((me, v));
                         bones.Add(MainBone(mesh, v));
+                        loose.Add(LooseShare(mesh, v) > 0.5f);
                     }
 
                     local[v] = at;
@@ -127,6 +145,7 @@ public sealed class FitMesh
             SkinCorner   = skinAll,
             Regions      = regions,
             Origins      = origins.ToArray(),
+            Loose        = loose.ToArray(),
         };
     }
 
@@ -165,6 +184,24 @@ public sealed class FitMesh
         }
 
         return bone;
+    }
+
+    /// <summary> How much of a vertex's weight is on physics bones (0 to 1). </summary>
+    private static float LooseShare(MeshData mesh, int v)
+    {
+        if (mesh.Influences == 0 || mesh.BoneNames.Length == 0)
+            return 0;
+        float on = 0, all = 0;
+        for (var j = 0; j < mesh.Influences; ++j)
+        {
+            var w = mesh.Weights[v * mesh.Influences + j];
+            var i = mesh.BoneIndices[v * mesh.Influences + j];
+            all += w;
+            if (i < mesh.BoneNames.Length && IsPhysicsBone(mesh.BoneNames[i]))
+                on += w;
+        }
+
+        return all > 0 ? on / all : 0;
     }
 
     /// <summary> The region a corner is on: by its bone when the bone says, else by where it is. </summary>

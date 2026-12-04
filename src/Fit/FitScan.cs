@@ -91,10 +91,10 @@ public static class FitScan
 
     private static void ShowsThrough(TriangleTree cloth, FitMesh body, FitTuning t, List<(FitProblemKind, BodyRegions, float, Vector3)> found, CancellationToken stop)
     {
-        var depth = ShowThroughDepths(cloth, body, t, stop);
+        var depth = ShowThroughDepths(cloth, body, t, stop, out var loose);
         for (var i = 0; i < depth.Length; ++i)
             if (depth[i] > t.ShowThrough)
-                found.Add((FitProblemKind.BodyShowsThrough, body.Regions[i], depth[i], body.Positions[i]));
+                found.Add((loose[i] ? FitProblemKind.LooseShowsThrough : FitProblemKind.BodyShowsThrough, body.Regions[i], depth[i], body.Positions[i]));
     }
 
     /// <summary>
@@ -102,8 +102,13 @@ public static class FitScan
     /// the cloth's open edge: a hem, a tucked-in end).
     /// </summary>
     public static float[] ShowThroughDepths(TriangleTree cloth, FitMesh body, FitTuning t, CancellationToken stop)
+        => ShowThroughDepths(cloth, body, t, stop, out _);
+
+    /// <summary> As above, with whether the cloth there hangs from physics bones (<see cref="FitMesh.Loose"/>). </summary>
+    public static float[] ShowThroughDepths(TriangleTree cloth, FitMesh body, FitTuning t, CancellationToken stop, out bool[] loose)
     {
         var depth = new float[body.Positions.Length];
+        loose = new bool[body.Positions.Length];
         if (cloth.Count == 0)
             return depth;
         var edge = new PointGrid(OpenEdges(cloth.Mesh).SelectMany(e => new[] { e.A, e.B }).Distinct().Select(v => cloth.Mesh.Positions[v]), t.HemZone);
@@ -119,7 +124,10 @@ public static class FitScan
             var n = cloth.SmoothNormal(near.Triangle, near.Point);
             var s = Vector3.Dot(p - near.Point, n);
             if (s > 0)
+            {
                 depth[i] = s;
+                loose[i] = cloth.Mesh.LooseTriangle(near.Triangle);
+            }
         }
 
         return depth;

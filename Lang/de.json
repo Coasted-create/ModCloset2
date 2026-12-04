@@ -888,5 +888,6 @@
   "Yellow to red: your body shows through. Blue: it stands far off your body.": "Gelb bis Rot: dein Körper sticht durch. Blau: es steht weit vom Körper ab.",
   "Turn left": "Nach links drehen",
   "Turn right": "Nach rechts drehen",
-  "Learned from how {0} made the same sizes by hand.": "Gelernt davon, wie {0} dieselben Größen von Hand gemacht hat."
+  "Learned from how {0} made the same sizes by hand.": "Gelernt davon, wie {0} dieselben Größen von Hand gemacht hat.",
+  "Body shows through loose cloth: {0} ({1} mm); the game's physics usually pushes it off": "Körper sticht durch lockeren Stoff: {0} ({1} mm); die Physik des Spiels schiebt ihn meist weg"
 }

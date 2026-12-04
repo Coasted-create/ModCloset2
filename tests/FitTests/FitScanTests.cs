@@ -97,3 +97,36 @@ public class FitScanTests
         Assert.Equal(0, def.Groups[0].DefaultSettings);
     }
 }
+
+public class LooseClothTests
+{
+    // a skirt hanging from the game's skirt bones, or from the hips
+    private static FitMesh Skirt(string bone, float radius)
+    {
+        var (p, t) = Shapes.Tube(radius, 0.70f, 1.00f);
+        var mesh = new ModCloset2.Detect.MeshData
+        {
+            Positions   = p.SelectMany(v => new[] { v.X, v.Y, v.Z }).ToArray(),
+            Indices     = t,
+            BoneNames   = new[] { bone },
+            Influences  = 1,
+            BoneIndices = new byte[p.Length],
+            Weights     = Enumerable.Repeat(1f, p.Length).ToArray(),
+        };
+        var model = new ModCloset2.Detect.ModelData();
+        model.Meshes.Add(mesh);
+        return FitMesh.From(model, 201);
+    }
+
+    [Theory]
+    [InlineData("j_sk_f_a_l", FitProblemKind.LooseShowsThrough)]
+    [InlineData("j_kosi", FitProblemKind.BodyShowsThrough)]
+    public void ClippingOnLooseClothIsAWarning(string bone, FitProblemKind kind)
+    {
+        var legs   = FitMesh.Of(Shapes.Tube(0.14f, 0.50f, 1.10f).Positions, Shapes.Tube(0.14f, 0.50f, 1.10f).Triangles);
+        var skirt  = Skirt(bone, 0.13f);
+        var found  = FitScan.Run(skirt, FitMesh.Of(Array.Empty<Vector3>(), Array.Empty<int>()), legs);
+        Assert.Contains(found, p => p.Kind == kind);
+        Assert.DoesNotContain(found, p => p.Kind is FitProblemKind.LooseShowsThrough or FitProblemKind.BodyShowsThrough && p.Kind != kind);
+    }
+}

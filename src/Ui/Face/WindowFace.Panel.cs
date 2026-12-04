@@ -911,6 +911,7 @@ public sealed partial class WindowFace
         {
             FitProblemKind.BodyShowsThrough => Loc.F("Body shows through: {0} ({1} mm)", where, MathF.Round(p.SizeMm)),
             FitProblemKind.SeamGap          => Loc.F("Gap at the seam: {0} ({1} mm)", where, MathF.Round(p.SizeMm)),
+            FitProblemKind.LooseShowsThrough => Loc.F("Body shows through loose cloth: {0} ({1} mm); the game's physics usually pushes it off", where, MathF.Round(p.SizeMm)),
             _                               => Loc.F("Hole or gap: {0}", where),
         };
     }

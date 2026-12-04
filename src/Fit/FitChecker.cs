@@ -210,7 +210,8 @@ public sealed class FitChecker : IFitChecker
             List<ModelData> Posed(IEnumerable<ModelData> list)
                 => l.Pose is { } pose ? list.Select(m => Posing.Apply(m, pose)).ToList() : list.ToList();
             var piece = FitMesh.From(Posed(new[] { l.Model }), l.Race);
-            var body  = FitMesh.From(Posed(l.Own.Concat(l.Others)), l.Race);
+            // the body of the piece's own slot is not drawn under it in the game (the piece brings its own skin)
+            var body  = FitMesh.From(Posed(l.Others), l.Race);
             stop.ThrowIfCancellationRequested();
             var rgba = HeatView.Render(piece, body, yawDegrees, width, height, l.Tuning);
             return ModCloset2.Photo.PngWriter.Encode(rgba, width, height);
