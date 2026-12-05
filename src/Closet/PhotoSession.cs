@@ -24,6 +24,9 @@ public sealed partial class ClosetSession
     /// </summary>
     public Func<bool>? PhotosWait { get; set; }
 
+    /// <summary> What <see cref="PhotosWait"/> waits for, in a few words ("in combat"), for the settings sheet and the log. </summary>
+    public Func<string>? PhotosWaitWhy { get; set; }
+
     /// <summary> The player's race code, for the model the maker draws (0: the maker picks). </summary>
     public Func<int>? PhotoRace { get; set; }
 
@@ -177,6 +180,9 @@ public sealed partial class ClosetSession
 
         // the race logged in: a two-race part's picture depends on it (RaceKey), so a change looks at the photos again
         sig.Add(PlayerRace());
+        // "take all photos again": a new round (or its end) changes which photos are due
+        sig.Add(_data.PhotoRedo);
+        sig.Add(_data.PhotoRedoOn);
         _makerSig = sig.ToHashCode();
     }
 
@@ -194,13 +200,137 @@ public sealed partial class ClosetSession
             if (!PhotosOn)
                 return null;
             CountPhotos();
+            var redoing = _data.PhotoRedoOn && !_data.PhotosOff;
             return new PhotoStatus
             {
                 On      = !_data.PhotosOff,
                 Taken   = _photoCount.Taken,
                 Total   = _photoCount.Total,
                 Working = _photoWorker is { Idle: false, Broken: false, Stopped: false },
+                Redoing = redoing,
+                Waiting = redoing || _photoCount.Taken < _photoCount.Total ? WaitingWhy() : string.Empty,
             };
+        }
+    }
+
+    public void RedoPhotos(bool on)
+    {
+        if (!PhotosOn || _data.PhotoRedoOn == on)
+            return;
+        if (on)
+        {
+            // a new round: every stamp changes, so every piece is due again (its old photo shows until the new one is in)
+            _data.PhotoRedo++;
+            _data.PhotoRedoOn = true;
+            if (_data.PhotosOff)
+                _data.PhotosOff = false;
+            PhotoLogOrSession?.Invoke($"photos: taking all photos again (round {_data.PhotoRedo})");
+        }
+        else
+        {
+            // stopped: the new photos stay, the pieces not reached yet keep the photos of the round before
+            _data.PhotoRedoOn = false;
+            PhotoLogOrSession?.Invoke("photos: taking all photos again stopped by the user");
+        }
+
+        _photoCountDirty = true;
+        _photoDone       = false;
+        _save();
+        _version++;
+    }
+
+    /// <summary> The round of "take all photos again" reached every piece. </summary>
+    private void FinishRedo()
+    {
+        if (!_data.PhotoRedoOn)
+            return;
+        _data.PhotoRedoOn = false;
+        _photoCountDirty  = true;
+        PhotoLogOrSession?.Invoke($"photos: took all photos again (round {_data.PhotoRedo})");
+        _save();
+        _version++;
+    }
+
+    /// <summary>
+    /// Why no photo is handed to the worker now, in words for the settings sheet ("" when nothing holds them back). Cheap:
+    /// a few flags.
+    /// </summary>
+    private string WaitingWhy()
+    {
+        if (!PhotosOn || _data.PhotosOff)
+            return string.Empty;
+        var worker = _photoWorker;
+        if (_photoWorkerTried && worker is null)
+            return Loc.T("The photo worker could not start. Reload the plugin.");
+        if (worker is { Broken: true })
+            return Loc.T("The photo folder cannot be written.");
+        if (worker is { Stopped: true })
+            return Loc.T("The photo worker stopped. Reload the plugin.");
+        if (worker is { Loaded: false })
+            return Loc.T("Reading the photo list…");
+        var progress = _library.Progress;
+        if (!progress.Ready)
+            return Loc.T("Waiting until your mods are read.");
+        if (progress.Detecting)
+            return Loc.T("Waiting until the closet knows all your mods.");
+        if (Waiting())
+        {
+            string why;
+            try
+            {
+                why = PhotosWaitWhy?.Invoke() ?? string.Empty;
+            }
+            catch
+            {
+                why = string.Empty;
+            }
+
+            return why.Length > 0 ? Loc.F("Waiting: {0}.", why) : Loc.T("Waiting: in combat, a duty, a cutscene or group pose.");
+        }
+
+        if (_frame - _faceFrame > 2 && (_library.Version != _libraryVersion || _membershipDirty || _libraryDirtyMods.Count > 0))
+            return Loc.T("Waiting for the closet window: your mods changed.");
+        return string.Empty;
+    }
+
+    // the log's line when photos are held back for a while (one per reason, not per frame)
+    private string _waitLogged = string.Empty;
+    private string _waitSeen = string.Empty;
+    private DateTime _waitSince = DateTime.MinValue;
+    private DateTime _waitCheckedAt = DateTime.MinValue;
+
+    /// <summary>
+    /// Every few seconds: when photos are due and something holds them back for more than half a minute, one line in the
+    /// log says what (and one more when they go on), so a quiet photo queue can be explained from the log alone.
+    /// </summary>
+    private void WatchWaiting(DateTime now)
+    {
+        if (now - _waitCheckedAt < TimeSpan.FromSeconds(5))
+            return;
+        _waitCheckedAt = now;
+        var why = WaitingWhy();
+        if (why.Length > 0)
+        {
+            CountPhotos();
+            if (!_data.PhotoRedoOn && _photoCount.Taken >= _photoCount.Total)
+                why = string.Empty;
+        }
+
+        if (why != _waitSeen)
+        {
+            _waitSeen  = why;
+            _waitSince = now;
+        }
+
+        if (why.Length > 0 && why != _waitLogged && now - _waitSince >= TimeSpan.FromSeconds(30))
+        {
+            _waitLogged = why;
+            PhotoLogOrSession?.Invoke($"photos: {_photoCount.Total - _photoCount.Taken} due, held back: {why}");
+        }
+        else if (why.Length == 0 && _waitLogged.Length > 0)
+        {
+            _waitLogged = string.Empty;
+            PhotoLogOrSession?.Invoke("photos: going on");
         }
     }
 
@@ -343,6 +473,7 @@ public sealed partial class ClosetSession
             return;
 
         var now = _now();
+        WatchWaiting(now);
         if (!worker.Results.IsEmpty)
             TakeResults(worker, now);
         if (_photoArrived && now - _photoShownAt >= PhotoGather)
@@ -402,9 +533,11 @@ public sealed partial class ClosetSession
         }
 
         var shelfDone = _shelfWalk >= Things(_ordered).Count || _selected is Pieces.Outfits || !string.IsNullOrWhiteSpace(_search);
-        if (face)
+        // "take all photos again" goes through everything one after another, also with no window open
+        var redo = _data.PhotoRedoOn;
+        if (face || redo)
         {
-            if (now - _slowAt < SlowPace)
+            if (!redo && now - _slowAt < SlowPace)
                 return;
             if (NextAnywhere() is { } slow)
             {
@@ -415,7 +548,15 @@ public sealed partial class ClosetSession
         }
 
         // nothing left: until something changes, the frame does nothing more here
-        if (shelfDone && _asks.Count == 0 && (!face || _allClean >= _allThings.Count))
+        if (redo && _allClean >= _allThings.Count && _asks.Count == 0)
+        {
+            // the round reached every piece (this changes the maker's key: the next frame looks once more, finds nothing)
+            FinishRedo();
+            RestPhotos(worker, now);
+            return;
+        }
+
+        if (shelfDone && _asks.Count == 0 && (!(face || redo) || _allClean >= _allThings.Count))
         {
             _photoDone    = true;
             _photoDoneFor = key;
@@ -682,7 +823,19 @@ public sealed partial class ClosetSession
     }
 
     private bool Settled(LibPart part)
-        => _photos.TryGetValue(part.Key, out var e) && e.Stamp == StampOf(part);
+    {
+        if (!_photos.TryGetValue(part.Key, out var e))
+            return false;
+        if (e.Stamp == StampOf(part))
+            return true;
+        // no round of "take all photos again" running: the photos of the round before are as good (a stopped round
+        // keeps the pieces it did not reach as they were)
+        return !_data.PhotoRedoOn && _data.PhotoRedo > 0 && e.Stamp == StampOf(part, _data.PhotoRedo - 1);
+    }
+
+    /// <summary> What a round of "take all photos again" adds to a stamp ("" before the first: the stamps of 0.8 stay). </summary>
+    private static string RedoMark(int redo)
+        => redo > 0 ? $"|redo={redo}" : string.Empty;
 
     private readonly ConditionalWeakTable<LibMod, StrongBox<(int Version, Socket Socket, string Race, string Stamp)[]>> _stamps = new();
 
@@ -692,27 +845,36 @@ public sealed partial class ClosetSession
     /// are kept.) Made once per mod and version.
     /// </summary>
     private string StampOf(LibPart part)
+        => StampOf(part, _data.PhotoRedo);
+
+    /// <summary> The stamp as it is in a round of "take all photos again" (<see cref="ClosetData.PhotoRedo"/>). </summary>
+    private string StampOf(LibPart part, int redo)
     {
         KnowMaker();
         // makeup on a sculpt of another mod: what it stands on is part of its picture
         if (part.Key.Socket == Socket.FaceTextures && UnderOf(part) is { Under.Count: > 0 } under)
-            return under.Stamp;
-        return PlainStamp(part);
+            return redo == _data.PhotoRedo ? under.Stamp : PhotoStore.Hash(under.Basis + RedoMark(redo))[..8];
+        return PlainStamp(part, redo);
     }
 
     /// <summary> The stamp from the part's own mod alone (every part but makeup on another mod's sculpt): as in 0.5. </summary>
     private string PlainStamp(LibPart part)
+        => PlainStamp(part, _data.PhotoRedo);
+
+    private string PlainStamp(LibPart part, int redo)
     {
         var version = _makerVersion[(byte)part.Key.Socket];
         var race = RaceKey(part);
         var socket = race.Length > 0 ? part.Key.Socket : Socket.None;
+        // the round is kept with the race in the mod's little list of stamps made
+        var knownKey = redo > 0 ? $"{race}#{redo}" : race;
         var box = _stamps.GetValue(part.Mod, static _ => new StrongBox<(int, Socket, string, string)[]>(Array.Empty<(int, Socket, string, string)>()));
         var known = box.Value ?? [];
         foreach (var (v, s, r, stamp) in known)
-            if (v == version && s == socket && r == race)
+            if (v == version && s == socket && r == knownKey)
                 return stamp;
-        var made = PhotoStore.Hash(race.Length > 0 ? $"{part.Mod.Facts?.Stamp}|{version}|{PhotoWidth}|{race}" : $"{part.Mod.Facts?.Stamp}|{version}|{PhotoWidth}")[..8];
-        box.Value = known.Length < 64 ? [..known, (version, socket, race, made)] : [(version, socket, race, made)];
+        var made = PhotoStore.Hash((race.Length > 0 ? $"{part.Mod.Facts?.Stamp}|{version}|{PhotoWidth}|{race}" : $"{part.Mod.Facts?.Stamp}|{version}|{PhotoWidth}") + RedoMark(redo))[..8];
+        box.Value = known.Length < 64 ? [..known, (version, socket, knownKey, made)] : [(version, socket, knownKey, made)];
         return made;
     }
 
@@ -765,7 +927,7 @@ public sealed partial class ClosetSession
 
     private readonly Dictionary<PartKey, UnderEntry> _underOf = new();
 
-    private sealed record UnderEntry(object Sculpts, HashSet<PartKey> On, LibMod Mod, int Version, IReadOnlyList<string> Under, string Stamp);
+    private sealed record UnderEntry(object Sculpts, HashSet<PartKey> On, LibMod Mod, int Version, int Redo, IReadOnlyList<string> Under, string Stamp, string Basis);
 
     private static readonly IReadOnlyList<string> NoUnder = Array.Empty<string>();
 
@@ -776,16 +938,16 @@ public sealed partial class ClosetSession
     /// library keeps (names, authors, the file names per socket), never from a file; made again only when the library,
     /// what is on or the maker's version changes.
     /// </summary>
-    private (IReadOnlyList<string> Under, string Stamp) UnderOf(LibPart part)
+    private (IReadOnlyList<string> Under, string Stamp, string Basis) UnderOf(LibPart part)
     {
         if (part.Key.Socket != Socket.FaceTextures)
-            return (NoUnder, string.Empty);
+            return (NoUnder, string.Empty, string.Empty);
         KnowMaker();
         var version = _makerVersion[(byte)part.Key.Socket];
         var sculpts = Sculpts();
         if (_underOf.TryGetValue(part.Key, out var known) && ReferenceEquals(known.Sculpts, sculpts) && ReferenceEquals(known.On, _on)
-         && ReferenceEquals(known.Mod, part.Mod) && known.Version == version)
-            return (known.Under, known.Stamp);
+         && ReferenceEquals(known.Mod, part.Mod) && known.Version == version && known.Redo == _data.PhotoRedo)
+            return (known.Under, known.Stamp, known.Basis);
 
         var under = NoUnder;
         var own   = _byMod.TryGetValue(part.Key.Mod, out var parts) && parts.Any(p => p.Key.Socket == Socket.Face);
@@ -809,17 +971,19 @@ public sealed partial class ClosetSession
         }
 
         var stamp = PlainStamp(part);
+        var basis = string.Empty;
         if (under.Count > 0)
         {
             // what the picture stands on: the first sculpt, by folder and fingerprint (a new first choice, or a change to
             // it, takes the photo again). The others are only where the maker looks when the first lacks a file, so
             // putting a sculpt on or off does not take again makeup whose first choice is another sculpt.
             var first = under[0];
-            stamp = PhotoStore.Hash($"{part.Mod.Facts?.Stamp}|{version}|{PhotoWidth}|under|{first}={StampOfFolder(sculpts, first)}")[..8];
+            basis = $"{part.Mod.Facts?.Stamp}|{version}|{PhotoWidth}|under|{first}={StampOfFolder(sculpts, first)}";
+            stamp = PhotoStore.Hash(basis + RedoMark(_data.PhotoRedo))[..8];
         }
 
-        _underOf[part.Key] = new UnderEntry(sculpts, _on, part.Mod, version, under, stamp);
-        return (under, stamp);
+        _underOf[part.Key] = new UnderEntry(sculpts, _on, part.Mod, version, _data.PhotoRedo, under, stamp, basis);
+        return (under, stamp, basis);
     }
 
     private static string StampOfFolder(List<(LibPart Part, SculptMatch.Candidate Candidate)> sculpts, string folder)
@@ -885,6 +1049,20 @@ public sealed partial class ClosetSession
         _photoCountAt    = now;
         var things = OnePerThing(_byKey.Values.Where(p => MakerTakes(p.Key.Socket) && !_aside.ContainsKey(p.Key)).OrderBy(p => p.Key.Socket));
         int taken = 0, total = 0;
+        if (_data.PhotoRedoOn)
+        {
+            // a round of "take all photos again": the pieces it reached of all of them (a photo from before does not count)
+            foreach (var thing in things)
+            {
+                total++;
+                if (SettledWithout(thing))
+                    taken++;
+            }
+
+            _photoCount = (taken, total);
+            return;
+        }
+
         foreach (var thing in things)
         {
             if (FileOfThing(thing) is not null)

@@ -114,6 +114,11 @@ public sealed class Plugin : IDalamudPlugin
             // photos/ beside the settings; they wait in combat, in a duty, in a cutscene or group pose and while a zone loads
             Session.PhotoFolder = Path.Combine(configDir, "photos");
             Session.PhotosWait  = () => _game.Zoning || _game.InCutscene || _game.GPosing || _game.InCombatOrDuty;
+            Session.PhotosWaitWhy = () => _game.Zoning ? Loc.T("a loading screen or your character being redrawn")
+                : _game.InCutscene ? Loc.T("a cutscene")
+                : _game.GPosing ? Loc.T("group pose")
+                : _game.InCombatOrDuty ? _game.CombatOrDutyWhy()
+                : string.Empty;
             Session.PhotoRace   = () => _game.Player().RaceCode;
             // the photos' lines (one summary per stretch of work, failures once a session) reach Dalamud's log file
             Session.PhotoLog = m => _log.Information($"Mod Closet 2: {m}");

@@ -83,15 +83,16 @@ public sealed class OldPictures
     }
 
     /// <summary>
-    /// True when the file is a picture the old plugin wrote and nobody changed since (same size and time). A picture the
-    /// user replaced is theirs, so it counts as the mod's own.
+    /// True when the file is a picture the old plugin wrote: a picture of the user's character, never the mod's own. (It
+    /// once counted only while unchanged, but a copy, a backup restore or a sync touches the file's time, and the
+    /// character then showed on the card again; a mod's own picture the old plugin never wrote is not in its list.)
     /// </summary>
     public bool IsOldPicture(string path)
     {
         try
         {
             var full = Path.GetFullPath(path);
-            return (_created.TryGetValue(path, out var stamp) || _created.TryGetValue(full, out stamp)) && stamp.Length > 0 && stamp == Stamp(path);
+            return _created.ContainsKey(path) || _created.ContainsKey(full);
         }
         catch
         {
