@@ -293,7 +293,9 @@ public sealed class ModLibrary : ILibrary, IDisposable
                     var folder = ModFolder.Resolve(root, dir);
                     var facts  = folder is null
                         ? new ModFacts { Broken = true }
-                        : ModFolder.ReadFacts(folder, old.IsOldPicture, () => old.Find(folder, dir));
+                        // the old plugin's pictures are of the user's character, not of the piece: never a card's picture
+                        // (a card without a photo or a picture of the mod's own shows its icon until its photo comes)
+                        : ModFolder.ReadFacts(folder, old.IsOldPicture);
                     _factsDone.Enqueue((generation, dir, facts));
                 }
                 catch (Exception ex)

@@ -111,6 +111,28 @@ public sealed class GameState : IDisposable
         }
     }
 
+    /// <summary> Which of <see cref="InCombatOrDuty"/>'s flags is up, in words ("in a duty (95)" names the game's flag). </summary>
+    public string CombatOrDutyWhy()
+    {
+        try
+        {
+            if (_condition[ConditionFlag.InCombat])
+                return Loc.T("in combat");
+            if (_condition[ConditionFlag.BoundByDuty])
+                return Loc.T("in a duty");
+            if (_condition[ConditionFlag.BoundByDuty56])
+                return Loc.T("in a duty") + " (56)";
+            if (_condition[ConditionFlag.BoundByDuty95])
+                return Loc.T("in a duty") + " (95)";
+        }
+        catch
+        {
+            // the conditions cannot be read: said as combat or a duty
+        }
+
+        return Loc.T("in combat or a duty");
+    }
+
     /// <summary>
     /// True while the game loads the character (see <see cref="Loading"/>) and for <see cref="IpcPace.SettleSeconds"/>
     /// after (and after a territory change). As of the last <see cref="Frame"/>.

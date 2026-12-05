@@ -292,11 +292,25 @@ public sealed partial class WindowFace
             items.Add(new MenuItem("photos", Loc.T("Photos of your pieces"))
             {
                 Checked  = photos.On,
-                Hint     = PhotosLine(photos),
+                Hint     = photos.Redoing ? null : PhotosLine(photos),
                 KeepOpen = true,
             });
-            if (photos.Working && photos.On)
-                items.Add(MenuItem.Note(Loc.T("Taking photos…")));
+            if (photos.On && photos.Redoing)
+            {
+                // a round of "take all photos again": how far it is, and the way out
+                items.Add(MenuItem.Note(Loc.F("Taking all photos again: {0}", PhotosLine(photos))));
+                items.Add(new MenuItem("photos-redo-stop", Loc.T("Stop taking all photos again")) { KeepOpen = true });
+            }
+            else if (photos.On)
+            {
+                if (photos.Working)
+                    items.Add(MenuItem.Note(Loc.T("Taking photos…")));
+                items.Add(new MenuItem("photos-redo", Loc.T("Take all photos again")) { KeepOpen = true });
+                items.Add(MenuItem.Note(Loc.T("Every piece gets a new photo, one after another, also with this window closed. Each card keeps its old picture until then.")));
+            }
+
+            if (photos.On && photos.Waiting.Length > 0)
+                items.Add(MenuItem.Note(photos.Waiting));
         }
 
         // cards that are nothing to wear (animations, effects…): hidden unless the user wants them
@@ -323,6 +337,10 @@ public sealed partial class WindowFace
             _s.Remember(KeyOnYou, picked.Id[4..]);
         else if (picked.Id == "photos" && _s.Photos is { } now)
             _s.SetPhotos(!now.On);
+        else if (picked.Id == "photos-redo")
+            _s.RedoPhotos(true);
+        else if (picked.Id == "photos-redo-stop")
+            _s.RedoPhotos(false);
         else if (picked.Id == "unwearable")
             _s.ShowUnwearable = !_s.ShowUnwearable;
         else if (picked.Id == "rescan")

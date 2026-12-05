@@ -122,6 +122,15 @@ public sealed class PhotoStatus
 
     /// <summary> It is taking photos right now. </summary>
     public bool Working { get; init; }
+
+    /// <summary>
+    /// "Take all photos again" is running: every piece gets a new photo (the old one shows until then). <see cref="Taken"/>
+    /// and <see cref="Total"/> then count the pieces done in this round of all of them.
+    /// </summary>
+    public bool Redoing { get; init; }
+
+    /// <summary> Why no photos are being taken while some are still due ("" when nothing holds them back). </summary>
+    public string Waiting { get; init; } = string.Empty;
 }
 
 public static class Pictures

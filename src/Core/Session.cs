@@ -568,6 +568,15 @@ public interface IClosetSession
     }
 
     /// <summary>
+    /// "Take all photos again" (true) or stop it (false). Every piece gets a new photo, one after another in the background,
+    /// also while no window is open; each card keeps its old photo until its new one is there. Remembered across reloads.
+    /// Stopping keeps the new photos and the old ones of the pieces not reached yet.
+    /// </summary>
+    void RedoPhotos(bool on)
+    {
+    }
+
+    /// <summary>
     /// The user's switch (Settings) for cards that are nothing to wear: animations, effects, sounds, interface, mounts
     /// and minions, world files, helper files (the kinds on Everything else; a mod's wearable parts keep their cards
     /// either way). False (the default): such cards are not shown anywhere, not counted in the rail, and not searched.

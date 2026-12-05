@@ -114,6 +114,15 @@ public sealed class ClosetData
     public bool PhotosOff { get; set; }
 
     /// <summary>
+    /// How many times the user asked to take all photos again (0: never). It is part of every photo's stamp, so a new
+    /// round makes every photo due again; the photos of the round before still count while no round runs.
+    /// </summary>
+    public int PhotoRedo { get; set; }
+
+    /// <summary> A round of "take all photos again" is running (it goes on after a reload). </summary>
+    public bool PhotoRedoOn { get; set; }
+
+    /// <summary>
     /// The user unlocked dragging cards onto shelves (locked unless they did: a settings file without it, a new user's or
     /// one from before the lock, reads locked).
     /// </summary>
