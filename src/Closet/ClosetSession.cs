@@ -1323,11 +1323,18 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
                 _slotChip = _bodyChip = _raceChip = string.Empty;
         }
 
-        var onHere = searching || _selected is Pieces.Outfits or Pieces.ToSort or Pieces.Hidden ? new List<LibPart>() : OnIn(_selected);
+        var onHere = searching ? OnInSearch() : _selected is Pieces.Outfits or Pieces.ToSort or Pieces.Hidden ? new List<LibPart>() : OnIn(_selected);
         // what is tried on this shelf comes first: the strip is about it (its options change the try) until the try ends; a
         // worn part it stands in for (the same socket) is left out meanwhile
         var triedHere = new List<(LibPart Part, TryEntry Try)>();
-        if (!searching && _selected is not (Pieces.Outfits or Pieces.ToSort or Pieces.Hidden))
+        if (searching)
+        {
+            // a search: what is tried among the things found, so a click on a found card opens the panel on it
+            foreach (var t in _tries)
+                if (!t.Nothing && _byKey.TryGetValue(t.Key, out var tp) && Found(t.Key))
+                    triedHere.Add((tp, t));
+        }
+        else if (_selected is not (Pieces.Outfits or Pieces.ToSort or Pieces.Hidden))
             foreach (var t in _tries)
                 if (!t.Nothing && _byKey.TryGetValue(t.Key, out var tp) && _shelfOf.TryGetValue(t.Key, out var ts) && TriedOn(t, ts, _selected))
                     triedHere.Add((tp, t));
@@ -1367,6 +1374,22 @@ public sealed partial class ClosetSession : IClosetSession, ILooksOutfit, IDispo
         }
 
         return parts.OrderBy(Rank).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Key.Socket).ToList();
+    }
+
+    /// <summary> Is this part, or another part of the same thing, among what the search found? </summary>
+    private bool Found(PartKey key)
+        => _hits is { } hits && (hits.Contains(key) || ThingOf(key).Any(q => hits.Contains(q.Key)));
+
+    /// <summary> The kept parts that are on and that the search found (for the options panel while searching), by name. </summary>
+    private List<LibPart> OnInSearch()
+    {
+        var seen  = new HashSet<PartKey>();
+        var found = new List<LibPart>();
+        foreach (var parts in _onByShelf.Values)
+            foreach (var part in parts)
+                if (seen.Add(part.Key) && Found(part.Key))
+                    found.Add(part);
+        return found.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Key.Socket).ToList();
     }
 
     private PartUse? Use(PartKey key)
