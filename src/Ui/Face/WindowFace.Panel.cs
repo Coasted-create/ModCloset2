@@ -25,11 +25,11 @@ public sealed partial class WindowFace
         => 8 * u;
 
     /// <summary>
-    /// The panel is to be drawn this frame: it was opened and the closet shows a shelf (not To sort, a search, the
-    /// colours or the looks; it comes back with the shelf).
+    /// The panel is to be drawn this frame: it was opened and the closet shows a shelf or a search (not To sort, the
+    /// colours or the looks; it comes back with the shelf). While searching it shows what is on or tried among the found.
     /// </summary>
     public bool PanelShown
-        => _panelOpen && _s is not null && (_sheetLook is not null ? CurrentSheet is not null : _view == View.Shelf && !Searching && _s.Selected != Pieces.ToSort);
+        => _panelOpen && _s is not null && (_sheetLook is not null ? CurrentSheet is not null : (Searching || _view == View.Shelf && _s.Selected != Pieces.ToSort));
 
     /// <summary> The panel's own controls (for tests). </summary>
     public Gui PanelGui
@@ -102,11 +102,27 @@ public sealed partial class WindowFace
                 AttachPanel();
         }
 
-        var grab = new Rect(head.X, head.Y, (_panelDetached ? dock.X : close.X) - P(6) - head.X, head.H);
+        // the fold button: folded, the panel is only its head (remembered)
+        var fold = new Rect((_panelDetached ? dock.X : close.X) - P(4) - P(28), close.Y, P(28), P(28));
+        Stats.Places["panel-fold"] = fold;
+        var fr = _ui.Interact("panel-fold", fold);
+        if (fr.Hovered)
+            _c.FillRect(fold, Theme.Picked, P(8));
+        Painter.Icon(_c, _panelFolded ? Icons.ChevronD : Icons.ChevronR, fold.Center, P(14), fr.Hovered ? Theme.Text : Theme.Muted, 2);
+        _ui.Tip("panel-fold", fold, _panelFolded ? Loc.T("Unfold") : Loc.T("Fold"));
+        if (fr.Clicked)
+            FoldPanel(!_panelFolded);
+
+        var grab = new Rect(head.X, head.Y, fold.X - P(6) - head.X, head.H);
         PanelMove(grab);
         var grip = new Rect(b.Right - P(18), b.Bottom - P(18), P(18), P(18));
-        PanelSize(grip);
-        Painter.TextIn(_c, new Rect(head.X + P(18), head.Y, grab.W - P(18), head.H), Loc.T("Options & colours"), Theme.Label, Theme.Muted);
+        if (!_panelFolded)
+            PanelSize(grip);
+        // folded: the head names the thing shown, so it is still clear what the panel is about
+        var title = Loc.T("Options & colours");
+        if (_panelFolded && ShownWearing().Shown is { } shownNow)
+            title = Loc.F("{0} · {1}", title, shownNow.Name);
+        Painter.TextIn(_c, new Rect(head.X + P(18), head.Y, grab.W - P(18), head.H), Painter.Fit(_c, title, grab.W - P(18), Theme.Label), Theme.Label, Theme.Muted);
         Stats.Places["panel-close"] = close;
         var cr = _ui.Interact("panel-close", close);
         if (cr.Hovered)
@@ -119,6 +135,9 @@ public sealed partial class WindowFace
             ClosePanel();
             return;
         }
+
+        if (_panelFolded)
+            return;
 
         var (wearing, index, count) = ShownWearing();
         var view = new Rect(b.X, head.Bottom, b.W, b.Bottom - head.Bottom - P(14));
@@ -188,12 +207,21 @@ public sealed partial class WindowFace
             r = new Rect(pos.X, pos.Y, size.X, size.Y);
         }
 
+        // folded (a piece's options, not a look's sheet): only the head
+        if (_panelFolded && _sheetLook is null)
+            r = new Rect(r.X, r.Y, r.W, PanelHeadHeight(_u));
         _panelShownAt = r;
         return r;
     }
 
     private void LoadPanelPlace()
     {
+        if (!_panelFoldLoaded && _s is not null)
+        {
+            _panelFoldLoaded = true;
+            _panelFolded     = _s.Remembered(KeyPanelFolded) == "1";
+        }
+
         if (_panelLoaded || _s is null)
             return;
         _panelLoaded = true;
@@ -202,6 +230,25 @@ public sealed partial class WindowFace
             _panelDetached = true;
             _panelPlace    = new Rect(place.Pos.X, place.Pos.Y, place.Size.X, place.Size.Y);
         }
+    }
+
+    /// <summary> Is the panel folded to its head (remembered: "1")? </summary>
+    public const string KeyPanelFolded = "panel.folded";
+
+    private bool _panelFolded;
+    private bool _panelFoldLoaded;
+
+    /// <summary> Height of the panel's head (all a folded panel shows) at this scale. </summary>
+    public static float PanelHeadHeight(float u)
+        => 48 * u;
+
+    private void FoldPanel(bool folded)
+    {
+        _panelFolded = folded;
+        _panelUi.ClosePopup();
+        var text = folded ? "1" : string.Empty;
+        if (_s.Remembered(KeyPanelFolded) != text)
+            _s.Remember(KeyPanelFolded, text);
     }
 
     /// <summary> Back beside the closet, as before it was moved (also remembered). </summary>
@@ -216,6 +263,8 @@ public sealed partial class WindowFace
     private void RememberPanel()
     {
         var r    = _panelShownAt;
+        if (_panelFolded && _sheetLook is null)
+            r = new Rect(r.X, r.Y, r.W, Math.Max(_panelPlace.H, PanelMinimum(_u).Y)); // keep the unfolded height
         var text = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{r.X:0},{r.Y:0},{r.W:0},{r.H:0}");
         _panelPlace = r;
         if (_s.Remembered(KeyPanel) != text)

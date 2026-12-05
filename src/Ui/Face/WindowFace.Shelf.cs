@@ -310,7 +310,7 @@ public sealed partial class WindowFace
         foreach (var piece in oc.Pieces)
             if (piece.Key == shown.Key)
                 return piece;
-        return index == 0 ? oc.For(_s.Selected) : null;
+        return index == 0 && !Searching ? oc.For(_s.Selected) : null;
     }
 
     /// <summary>
